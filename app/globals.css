@@ -1,0 +1,611 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
+
+  /* Refined neutral scale — cool, slightly desaturated near-black.
+     Layered surfaces create depth instead of flat gray boxes. */
+  --color-ink-950: #08090b;
+  --color-ink-900: #0d0e11;
+  --color-ink-850: #121317;
+  --color-ink-800: #181a1f;
+  --color-ink-750: #1f2228;
+  --color-ink-700: #282b32;
+  --color-ink-600: #383c45;
+  --color-ink-500: #565c67;
+  --color-ink-400: #8b919c;
+  --color-ink-300: #b6bcc6;
+  --color-ink-200: #d6dae1;
+  --color-ink-100: #eef0f4;
+
+  /* Hairline borders — white at low opacity reads more "designed"
+     than solid gray-800 boxes. */
+  --color-line: rgba(255, 255, 255, 0.08);
+  --color-line-strong: rgba(255, 255, 255, 0.14);
+
+  /* Ember accent — a confident, slightly warm red (not neon).
+     Used sparingly: primary actions + status only. */
+  --color-ember-700: #a82820;
+  --color-ember-600: #d23b32;
+  --color-ember-500: #e6463c;
+  --color-ember-400: #f2675b;
+  --color-ember-300: #f79087;
+  --color-ember-950: #1f0a08;
+  --color-ember-900: #34110d;
+  --color-ember-800: #7a1d18;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--color-ink-950);
+    background-image: radial-gradient(60rem 40rem at 85% -20%, rgba(230, 70, 60, 0.05), transparent 60%);
+    background-attachment: fixed;
+    color: var(--color-ink-200);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+  h1, h2 {
+    letter-spacing: -0.02em;
+  }
+  h3, h4 {
+    letter-spacing: -0.01em;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--color-ember-500) 70%, transparent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: rgba(230, 70, 60, 0.28);
+    color: #fff;
+  }
+
+  /* Refined scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.18);
+    background-clip: padding-box;
+  }
+
+  /* Tame the native date-picker indicator in dark mode */
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(0.7);
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  /* ---- Surfaces ---- */
+  .panel {
+    @apply bg-ink-900 border border-line rounded-xl;
+  }
+  .panel-raised {
+    @apply bg-ink-850 border border-line rounded-xl;
+  }
+
+  /* ---- Typography helpers ---- */
+  .eyebrow {
+    @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-500;
+  }
+  .page-title {
+    @apply text-2xl font-semibold tracking-tight text-ink-100;
+  }
+  .page-subtitle {
+    @apply text-xs text-ink-400 leading-relaxed max-w-2xl;
+  }
+  .section-title {
+    @apply text-sm font-semibold text-ink-100;
+  }
+
+  /* ---- Buttons ---- */
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium
+      transition-[background-color,border-color,color,box-shadow,transform] duration-200
+      disabled:opacity-50 disabled:pointer-events-none select-none;
+  }
+  .btn-sm {
+    @apply gap-1.5 rounded-md px-3 py-1.5 text-xs;
+  }
+  .btn-primary {
+    @apply bg-ember-600 text-white hover:bg-ember-500 active:scale-[0.99]
+      shadow-[inset_0_1px_0_rgba(255,255,255,0.1)];
+  }
+  .btn-ghost {
+    @apply bg-white/[0.04] text-ink-200 border border-line hover:bg-white/[0.07] hover:border-line-strong;
+  }
+  .btn-soft {
+    @apply bg-white/[0.04] text-ink-300 border border-line hover:bg-white/[0.07] hover:text-ink-100;
+  }
+  .btn-danger-soft {
+    @apply bg-ember-950/50 text-ember-300 border border-ember-900/60 hover:bg-ember-900/60;
+  }
+
+  /* Square icon buttons */
+  .icon-btn {
+    @apply inline-flex items-center justify-center rounded-md p-2 text-ink-400
+      bg-white/[0.03] border border-line transition-colors duration-200
+      hover:bg-white/[0.07] hover:text-ink-100;
+  }
+  .icon-btn-danger {
+    @apply inline-flex items-center justify-center rounded-md p-2 text-ember-300
+      bg-ember-950/40 border border-ember-900/50 transition-colors duration-200
+      hover:bg-ember-900/60;
+  }
+
+  /* ---- Form controls ---- */
+  .field-label {
+    @apply block text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-400 mb-1.5;
+  }
+  .input,
+  .select {
+    @apply w-full bg-ink-850 border border-line rounded-lg px-3.5 py-2.5 text-sm text-ink-100
+      placeholder:text-ink-500 outline-none transition
+      focus:border-ember-500/60 focus:ring-4 focus:ring-ember-500/10;
+  }
+  .select {
+    @apply appearance-none pr-9 cursor-pointer;
+  }
+
+  /* ---- Pills / chips ---- */
+  .chip {
+    @apply inline-flex items-center gap-1.5 rounded-md border border-line bg-white/[0.04]
+      px-2.5 py-1 text-xs font-medium text-ink-300;
+  }
+  .id-pill {
+    @apply inline-flex items-center rounded border border-line bg-ink-950 px-2 py-0.5
+      font-mono text-xs font-semibold text-ember-300;
+  }
+
+  /* ---- Colored badges / tones (dark by default, flipped in light via .theme-light) ---- */
+  .tone-ember {
+    @apply bg-ember-950/60 text-ember-300 border-ember-900/60;
+  }
+  .tone-sky {
+    @apply bg-sky-950/60 text-sky-300 border-sky-900/60;
+  }
+  .tone-orange {
+    @apply bg-orange-950/60 text-orange-300 border-orange-900/60;
+  }
+  .tone-amber {
+    @apply bg-amber-950/60 text-amber-300 border-amber-900/60;
+  }
+  .tone-rose {
+    @apply bg-rose-950/80 text-rose-300 border-rose-800/60;
+  }
+  .tone-emerald {
+    @apply bg-emerald-950/60 text-emerald-300 border-emerald-900/60;
+  }
+
+  /* ---- Scrollbar utilities ---- */
+  .scrollbar-none {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* ---- Tables ---- */
+  .table-wrap {
+    @apply bg-ink-900 border border-line rounded-xl overflow-hidden;
+  }
+  .th {
+    @apply px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500 whitespace-nowrap;
+  }
+  .td {
+    @apply px-4 py-3 text-sm text-ink-300 whitespace-nowrap align-middle;
+  }
+  .row-hover {
+    @apply transition-colors hover:bg-white/[0.025];
+  }
+
+  /* ---- Shared page pieces ---- */
+  .stat-card {
+    @apply bg-ink-900 border border-line rounded-xl p-4 sm:p-5;
+  }
+  .stat-label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-500;
+  }
+  .stat-value {
+    @apply mt-2 text-2xl sm:text-3xl font-semibold tracking-tight text-ink-100;
+  }
+  .stat-sub {
+    @apply mt-1 text-[11px] text-ink-500 leading-snug;
+  }
+  .modal-panel {
+    @apply relative w-full bg-ink-900 border border-line rounded-2xl shadow-2xl shadow-black/40;
+  }
+  .empty-state {
+    @apply py-16 px-6 text-center text-ink-500;
+  }
+  .empty-state-icon {
+    @apply inline-flex h-11 w-11 items-center justify-center rounded-xl border mb-3;
+  }
+
+  /* Stack tables as cards on small screens (labels via data-label) */
+  @media (max-width: 767px) {
+    .mobile-cards thead {
+      display: none;
+    }
+    .mobile-cards,
+    .mobile-cards tbody,
+    .mobile-cards tr,
+    .mobile-cards td {
+      display: block;
+      width: 100%;
+    }
+    .mobile-cards {
+      border-bottom: none !important;
+      min-width: 0 !important;
+    }
+    .mobile-cards tbody {
+      display: flex;
+      flex-direction: column;
+      gap: 0.625rem;
+      padding: 0.625rem;
+    }
+    .mobile-cards tbody,
+    .mobile-cards tr {
+      border: none !important;
+      background: transparent;
+    }
+    .mobile-cards tr {
+      border: 1px solid var(--color-line) !important;
+      border-radius: 0.75rem;
+      padding: 0.5rem 0.75rem;
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .mobile-cards td {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.5rem 0;
+      border-bottom: 1px dashed var(--color-line);
+      white-space: normal;
+      text-align: right;
+      font-size: 0.8rem;
+      /* Remove fixed widths on mobile */
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+    }
+    .mobile-cards td:last-child {
+      border-bottom: none;
+    }
+    .mobile-cards td::before {
+      content: attr(data-label);
+      flex-shrink: 0;
+      font-size: 0.625rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--color-ink-500);
+      text-align: left;
+    }
+
+    /* Wide-content cells: stack label on top, content below at full width */
+    .mobile-cards td[data-label="Photo"],
+    .mobile-cards td[data-label="Findings & Actions"],
+    .mobile-cards td[data-label="Findings & Corrective Action"],
+    .mobile-cards td[data-label="Status / CAPA"],
+    .mobile-cards td[data-label="Remarks"] {
+      flex-direction: column;
+      align-items: stretch;
+      text-align: left;
+      gap: 0.375rem;
+    }
+    .mobile-cards td[data-label="Photo"]::before,
+    .mobile-cards td[data-label="Findings & Actions"]::before,
+    .mobile-cards td[data-label="Findings & Corrective Action"]::before,
+    .mobile-cards td[data-label="Status / CAPA"]::before,
+    .mobile-cards td[data-label="Remarks"]::before {
+      text-align: left;
+    }
+  }
+
+  /* Guest report tables collapse to label/value cards on phones only (<768px).
+     Tablets and up keep the same table layout as desktop; narrow tablet widths
+     get horizontal scrolling inside the table wrapper. */
+  @media (max-width: 767px) {
+    .guest-cards thead {
+      display: none;
+    }
+    .guest-cards,
+    .guest-cards tbody,
+    .guest-cards tr,
+    .guest-cards td {
+      display: block;
+      width: 100%;
+    }
+    .guest-cards {
+      border-bottom: none !important;
+      min-width: 0 !important;
+    }
+    .guest-cards tbody {
+      display: flex;
+      flex-direction: column;
+      gap: 0.625rem;
+      padding: 0.625rem;
+    }
+    .guest-cards tbody,
+    .guest-cards tr {
+      border: none !important;
+      background: transparent;
+    }
+    .guest-cards tr {
+      min-width: 0;
+      border: 1px solid #e7e5e4 !important;
+      border-radius: 0.625rem;
+      padding: 0.4375rem 0.75rem;
+      background: #ffffff;
+    }
+    .guest-cards td {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.5rem 0;
+      border-bottom: 1px solid #f5f5f4;
+      white-space: normal;
+      text-align: right;
+      font-size: 0.8125rem;
+      width: 100% !important;
+      min-width: 0 !important;
+      max-width: 100% !important;
+    }
+    .guest-cards td:last-child {
+      border-bottom: none;
+      padding-bottom: 0.25rem;
+    }
+    .guest-cards td:first-child {
+      padding-top: 0.25rem;
+    }
+    .guest-cards td::before {
+      content: attr(data-label);
+      flex-shrink: 0;
+      font-size: 0.6875rem;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      color: #78716c;
+      text-align: left;
+    }
+    .guest-cards td.guest-detail-cell {
+      display: block;
+      text-align: left;
+    }
+    .guest-cards td.guest-detail-cell::before {
+      display: none;
+    }
+    .guest-cards td[data-label="Photo"],
+    .guest-cards td[data-label="Status / CAPA"],
+    .guest-cards td[data-label="Remarks"] {
+      flex-direction: column;
+      align-items: stretch;
+      text-align: left;
+      gap: 0.375rem;
+    }
+    .guest-cards td[data-label="Photo"]::before,
+    .guest-cards td[data-label="Status / CAPA"]::before,
+    .guest-cards td[data-label="Remarks"]::before {
+      text-align: left;
+    }
+  }
+  @media (max-width: 767px) {
+    .theme-light .guest-cards tr {
+      border-color: #e7e5e4 !important;
+      background: #ffffff;
+    }
+    .theme-light .guest-cards td {
+      border-bottom-color: #f5f5f4;
+    }
+    .theme-light .guest-cards td::before {
+      color: #78716c;
+    }
+  }
+
+  /* ---- Guest report: paper/ink editorial scope ----
+     Overrides the shared dark-default pieces only inside .guest-report so the
+     dashboard is untouched. */
+  .guest-report .panel {
+    @apply shadow-[0_1px_2px_rgba(28,25,23,0.04)];
+  }
+  .guest-report .field-label {
+    @apply mb-1.5 block text-xs font-medium normal-case tracking-normal text-stone-500;
+  }
+  .guest-report .btn-ghost {
+    @apply border-stone-300 bg-white text-stone-700 hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900;
+  }
+  .guest-report .btn-primary {
+    @apply bg-red-800 text-white shadow-none hover:bg-red-900;
+  }
+  .guest-report .input,
+  .guest-report .select {
+    @apply border-stone-300 bg-white focus:border-stone-500 focus:ring-stone-900/10;
+  }
+  .guest-report .th {
+    @apply px-3 py-2.5 text-[11px] font-medium normal-case tracking-[0.01em] text-stone-500;
+  }
+  .guest-report .td {
+    @apply px-3 py-2.5;
+  }
+  .guest-report button:not(:disabled) {
+    cursor: pointer;
+  }
+  /* Tablet: tables keep the desktop layout but with tighter cell gutters so
+     more columns fit on screen before the wrapper scrolls horizontally. */
+  @media (min-width: 768px) and (max-width: 1279px) {
+    .guest-report .th,
+    .guest-report .td {
+      padding-left: 0.5rem;
+      padding-right: 0.5rem;
+    }
+  }
+
+  /* ---- Light theme scope (guest public view + dashboard toggle) ---- */
+  .theme-light {
+    color-scheme: light;
+    /* Flip the Tailwind `ink` neutral scale to light via the same CSS vars
+       the utilities reference, so the whole dashboard re-themes automatically. */
+    --color-ink-950: #f4f4f5;
+    --color-ink-900: #ffffff;
+    --color-ink-850: #fafafa;
+    --color-ink-800: #f0f0f1;
+    --color-ink-750: #e7e7e9;
+    --color-ink-700: #d6d6d9;
+    --color-ink-600: #a3a3ad;
+    --color-ink-500: #787882;
+    --color-ink-400: #575761;
+    --color-ink-300: #2c2c33;
+    --color-ink-200: #1c1c22;
+    --color-ink-100: #0c0c0f;
+    --color-line: rgba(28, 28, 34, 0.1);
+    --color-line-strong: rgba(28, 28, 34, 0.18);
+  }
+  .theme-light .panel {
+    @apply bg-white border-stone-200 shadow-[0_1px_2px_rgba(28,25,23,0.04),0_8px_24px_-16px_rgba(28,25,23,0.12)];
+  }
+  .theme-light .panel-raised {
+    @apply bg-white border-stone-200;
+  }
+  .theme-light .btn-ghost {
+    @apply bg-stone-100 text-stone-700 border-stone-200 hover:bg-stone-200 hover:border-stone-300;
+  }
+  .theme-light .btn-soft {
+    @apply bg-stone-100 text-stone-600 border-stone-200 hover:bg-stone-200 hover:text-stone-800;
+  }
+  .theme-light .icon-btn {
+    @apply bg-stone-100 text-stone-600 border-stone-200 hover:bg-stone-200 hover:text-stone-900;
+  }
+  .theme-light .field-label {
+    @apply text-stone-500;
+  }
+  .theme-light .input,
+  .theme-light .select {
+    @apply bg-white border-stone-300 text-stone-900 placeholder:text-stone-400
+      focus:border-red-800/70 focus:ring-4 focus:ring-red-800/10;
+  }
+  .theme-light .chip {
+    @apply border-stone-200 bg-stone-100 text-stone-600;
+  }
+  .theme-light .tone-ember {
+    @apply bg-ember-600/10 text-ember-700 border-ember-600/30;
+  }
+  .theme-light .tone-sky {
+    @apply bg-sky-100 text-sky-700 border-sky-200;
+  }
+  .theme-light .tone-orange {
+    @apply bg-orange-100 text-orange-700 border-orange-200;
+  }
+  .theme-light .tone-amber {
+    @apply bg-amber-100 text-amber-700 border-amber-200;
+  }
+  .theme-light .tone-rose {
+    @apply bg-rose-100 text-rose-700 border-rose-200;
+  }
+  .theme-light .tone-emerald {
+    @apply bg-emerald-100 text-emerald-700 border-emerald-200;
+  }
+  .theme-light .btn-danger-soft {
+    @apply bg-ember-600/10 text-ember-700 border-ember-600/30 hover:bg-ember-600/20;
+  }
+  .theme-light .icon-btn-danger {
+    @apply bg-ember-600/10 text-ember-700 border-ember-600/30 hover:bg-ember-600/20 hover:text-ember-800;
+  }
+  .theme-light .id-pill {
+    @apply bg-stone-100 text-ember-600 border-stone-200;
+  }
+  .theme-light .th {
+    @apply text-stone-500;
+  }
+  .theme-light .td {
+    @apply text-stone-600;
+  }
+  .theme-light .modal-panel {
+    @apply shadow-stone-900/10;
+  }
+  @media (max-width: 767px) {
+    .theme-light .mobile-cards tr {
+      border-color: rgba(231, 229, 228, 1) !important;
+      background: #ffffff;
+    }
+    .theme-light .mobile-cards td {
+      border-bottom-color: rgba(231, 229, 228, 1);
+    }
+    .theme-light .mobile-cards td::before {
+      color: #a8a29e;
+    }
+  }
+
+  /* ---- Motion ---- */
+  .animate-slide-down {
+    animation: slide-down 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .animate-rise {
+    animation: rise 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes slide-down {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

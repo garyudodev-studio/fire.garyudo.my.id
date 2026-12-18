@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>APAR Inspection Checklist</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            font-family: Arial, Helvetica, sans-serif;
+            background-color: #f0f0f0;
+            display: flex;
+            justify-content: center;
+            padding: 20px;
+        }
+        /* Container disesuaikan dengan proporsi A4 */
+        .a4-container {
+            width: 210mm;
+            min-height: 297mm;
+            background-color: white;
+            padding: 5mm;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        .text-blue {
+            color: #0000FF;
+            font-style: italic;
+        }
+        .bold {
+            font-weight: bold;
+        }
+        .bg-gray {
+            background-color: #d9d9d9;
+        }
+        
+        /* Header */
+        .header {
+            display: flex;
+            border: 2px solid black;
+            border-bottom: none;
+            margin-bottom: 0;
+        }
+        .logo-sec {
+            width: 20%;
+            border-right: 1px solid black;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 5px;
+        }
+        .logo-circle {
+            width: 50px;
+            height: 50px;
+            background: none;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+        }
+        .logo-text {
+            font-size: 6px;
+            text-align: center;
+            margin-top: 5px;
+            font-weight: bold;
+        }
+        .title-sec {
+            width: 55%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            border-right: 1px solid black;
+            padding: 10px;
+        }
+        .title-sec h1 {
+            font-size: 18px;
+            margin-bottom: 5px;
+        }
+        .title-sec h2 {
+            font-size: 13px;
+        }
+        .doc-info {
+            width: 25%;
+            font-size: 10px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding-left: 10px;
+        }
+        .doc-info-row {
+            display: flex;
+        }
+        .doc-info-row span:first-child {
+            width: 65px;
+        }
+
+        /* Identity Info */
+        .info-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid black;
+            border-bottom: 1px solid black;
+            font-size: 11px;
+        }
+        .info-table td {
+            border: 1px solid black;
+            padding: 4px 8px;
+        }
+        
+        /* Main Checklist */
+        .checklist-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 2px solid black;
+            border-top: none;
+            font-size: 9px;
+        }
+        .checklist-table th, .checklist-table td {
+            border: 1px solid black;
+            padding: 2px 3px;
+        }
+        .center {
+            text-align: center;
+        }
+        .indent {
+            padding-left: 20px !important;
+        }
+        .section-row td {
+            background-color: #d9d9d9;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        
+        /* Footer / PIC & Signatures */
+        .footer-section {
+            display: flex;
+            margin-top: 8px;
+            gap: 8px;
+        }
+        
+        /* PIC Area */
+        .pic-area {
+            width: 45%;
+            border: 2px solid black;
+            display: flex;
+            flex-direction: column;
+        }
+        .pic-header {
+            text-align: center;
+            font-size: 10px;
+            font-weight: bold;
+            padding: 4px;
+            border-bottom: 2px solid black;
+        }
+        .pic-profiles {
+            display: flex;
+            flex: 1;
+        }
+        .profile {
+            width: 50%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .profile:first-child {
+            border-right: 1px solid black;
+        }
+        .photo {
+            width: 100%;
+            height: 100px;
+            background-color: #E63946; /* Merah background foto */
+            border-bottom: 1px solid black;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-size: 10px;
+        }
+        .name {
+            font-size: 10px;
+            font-weight: bold;
+            padding: 5px 0;
+            width: 100%;
+            text-align: center;
+            border-bottom: 1px solid black;
+        }
+        .qr-area {
+            padding: 5px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .qr-placeholder {
+            width: 55px;
+            height: 55px;
+            background: repeating-linear-gradient(45deg, #000, #000 2px, #fff 2px, #fff 4px);
+            margin-bottom: 5px;
+        }
+        .phone {
+            font-size: 11px;
+            font-weight: bold;
+        }
+
+        /* Signatures Area */
+        .sign-area {
+            width: 56%;
+            display: flex;
+            flex-direction: column;
+        }
+        .checker-row {
+            display: flex;
+            gap: 6px;
+        }
+        .box {
+            border: 1px solid black;
+            font-size: 10px;
+        }
+        .checker-box {
+            flex: 1;
+            height: 76px;
+            display: flex;
+            flex-direction: column;
+        }
+        .box-title {
+            font-weight: bold;
+            padding: 3px 4px;
+            border-bottom: 1px solid black;
+            text-align: left;
+        }
+        .box-title.center { text-align: center; }
+        
+        .box-content {
+            flex: 1;
+            display: flex;
+            align-items: flex-end;
+            justify-content: center;
+            padding-bottom: 4px;
+        }
+        
+        .keterangan-box { height: 80px; margin-top: 6px; }
+        .tindakan-box { height: 80px; margin-top: 6px; }
+        
+        .bottom-sign-row {
+            display: flex;
+            gap: 6px;
+            margin-top: 6px;
+            width: 100%;
+        }
+        .equipment-qr-box {
+            flex: 1;
+            height: 104px;
+            display: flex;
+            flex-direction: column;
+        }
+        .equipment-qr-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 3px;
+        }
+        .equipment-qr-img-wrapper {
+            width: 70px;
+            height: 70px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2px;
+            background: #fff;
+        }
+        .equipment-qr-img-wrapper img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+        .expert-box {
+            flex: 1.3;
+            height: 104px;
+            display: flex;
+            flex-direction: column;
+        }
+    </style>
+</head>
+<body>
+
+<div class="a4-container">
+    
+    <!-- Header -->
+    <div class="header">
+        <div class="logo-sec">
+            <div class="logo-circle">
+                 <img src="/logoyj.jpeg" alt="Logo YJ" style="width:100%;height:100%;object-fit:contain;border-radius:50%;">
+            </div>
+            <div class="logo-text">PT YONGJIN JAVASUKA GARMENT</div>
+        </div>
+        <div class="title-sec">
+            <h1>APAR INSPECTION CHECKLIST</h1>
+            <h2>PT. YONGJIN JAVASUKA GARMENT FACTORY 1</h2>
+        </div>
+        <div class="doc-info">
+            <div class="doc-info-row"><span>No. Dok</span><span>: YJ2-F.HSE.0011</span></div>
+            <div class="doc-info-row"><span>Tgl. Effective</span><span>: 01 Mei 2017</span></div>
+            <div class="doc-info-row"><span>No. Rev</span><span>: 02</span></div>
+        </div>
+    </div>
+
+    <!-- Identity & Info -->
+    <table class="info-table">
+        <tr>
+            <td width="12%" class="bold">APAR ID</td>
+            <td width="38%" class="bold">: D3-001</td>
+            <td width="50%" colspan="2" class="bg-gray center bold">PERIKSA / <span class="text-blue">CHECK</span></td>
+        </tr>
+        <tr>
+            <td class="bold">AREA</td>
+            <td class="bold">: OFFICE</td>
+            <td colspan="2"><span class="bold">Bulan / Tahun</span><br><span class="text-blue">Month/ Year</span> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:</td>
+        </tr>
+        <tr>
+            <td class="bold">LOCATION</td>
+            <td class="bold">: OFFICE LT 3</td>
+            <td width="25%"><span class="bold">Minggu</span><br><span class="text-blue">Week</span> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:</td>
+            <td width="25%"><span class="bold">Minggu</span><br><span class="text-blue">Week</span> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:</td>
+        </tr>
+    </table>
+
+    <!-- Checklist -->
+    <table class="checklist-table">
+        <tr class="bg-gray center bold">
+            <td width="4%" rowspan="2">NO</td>
+            <td width="46%" rowspan="2">BAGIAN YANG DI PERIKSA<br><span class="text-blue">PARTS TO BE CHECKED</span></td>
+            <td width="25%" colspan="2" style="background-color: white; text-align: left;">
+                <span class="bold">Tanggal</span><br><span class="text-blue">Date</span> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:
+            </td>
+            <td width="25%" colspan="2" style="background-color: white; text-align: left;">
+                <span class="bold">Tanggal</span><br><span class="text-blue">Date</span> &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;:
+            </td>
+        </tr>
+        <tr class="center bold">
+            <td width="12.5%">YA / <span class="text-blue">YES</span></td>
+            <td width="12.5%">TIDAK / <span class="text-blue">NO</span></td>
+            <td width="12.5%">YA / <span class="text-blue">YES</span></td>
+            <td width="12.5%">TIDAK / <span class="text-blue">NO</span></td>
+        </tr>
+
+        <!-- Section 1 -->
+        <tr class="section-row">
+            <td class="center">1</td>
+            <td colspan="5">TABUNG APAR / APAB &nbsp; <span class="text-blue" style="text-transform: none;">APAR / APAB TUBE</span></td>
+        </tr>
+        <tr><td></td><td class="indent">Nomor Sesuai<br><span class="text-blue">Corresponding Number</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Penempatannya Benar<br><span class="text-blue">Correct Placement</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Peralatan Layak dan Mudah dicapai, dan tidak Terhalangi<br><span class="text-blue">The equipment is suitable and easily accessible, and is not obstructed.</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Peralatan Bersih, Tidak Rusak, Tidak Berkarat, Tidak Bocor<br><span class="text-blue">Clean, Undamaged, Rust-Free, and Leak-Free Equipment</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Kondisi Ban, Roda, Selang, Kereta, Nozzle (Unit Beroda)<br><span class="text-blue">Condition of Tires, Wheels, Hoses, Trolleys, Nozzles (Wheeled Units)</span></td><td></td><td></td><td></td><td></td></tr>
+
+        <!-- Section 2 -->
+        <tr class="section-row">
+            <td class="center">2</td>
+            <td colspan="5">IDENTIFIKASI APAR / APAB &nbsp; <span class="text-blue" style="text-transform: none;">IDENTIFICATION OF APAR / APAB</span></td>
+        </tr>
+        <tr><td></td><td class="indent">Data Kelas Kebakaran<br><span class="text-blue">Fire Class Data</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Data Media Pemadam<br><span class="text-blue">Firefighting Media Data</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Petunjuk Instruksi Penggunaan<br><span class="text-blue">Instructions for Use</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Nomor Peralatan<br><span class="text-blue">Equipment Number</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Tanggal Lebel Pemeriksaan sudah diisi<br><span class="text-blue">Inspection Label Date has been filled in</span></td><td></td><td></td><td></td><td></td></tr>
+
+        <!-- Section 3 -->
+        <tr class="section-row">
+            <td class="center">3</td>
+            <td colspan="5">BERAT ISI (PERLU DITIMBANG) / DIANGKAT &nbsp; <span class="text-blue" style="text-transform: none;">WEIGHT OF CONTENTS (NEEDS TO BE WEIGHED) / LIFTED</span></td>
+        </tr>
+        <tr><td></td><td class="indent">Cukup ( tidak kurang dari 10 % dari berat diharuskan)<br><span class="text-blue">Sufficient (not less than 10% of the required weight)</span></td><td></td><td></td><td></td><td></td></tr>
+
+        <!-- Section 4 -->
+        <tr class="section-row">
+            <td class="center">4</td>
+            <td colspan="5">INDIKATOR TEKANAN &nbsp; <span class="text-blue" style="text-transform: none;">PRESSURE INDICATOR</span></td>
+        </tr>
+        <tr><td></td><td class="indent">Tali Seal Pengaman<br><span class="text-blue">Safety Seal Strap</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Pin Pengaman<br><span class="text-blue">Safety Pin</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Jarum menunjuk tekanan normal<br><span class="text-blue">The needle points to normal pressure</span></td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td class="indent">Kondisi fisik indikator<br><span class="text-blue">The physical condition of the indicator is not damaged</span></td><td></td><td></td><td></td><td></td></tr>
+
+        <!-- Section 5 -->
+        <tr class="section-row">
+            <td class="center">5</td>
+            <td colspan="5">CORONG PENYEMPROT &nbsp; <span class="text-blue" style="text-transform: none;">SPRAYER FUNNEL</span></td>
+        </tr>
+        <tr><td></td><td class="indent">Bersih tidak ada gangguan, tidak tersumbat<br><span class="text-blue">Clean, no obstructions, not clogged</span></td><td></td><td></td><td></td><td></td></tr>
+    </table>
+
+    <!-- Footer Area -->
+    <div class="footer-section">
+        
+        <!-- PIC Area -->
+        <div class="pic-area">
+            <div class="pic-header">
+                PENANGGUNG JAWAB<br>
+                <span class="text-blue">PERSON IN CHARGE (PIC)</span>
+            </div>
+            <div class="pic-profiles">
+                <!-- Person 1 -->
+                <div class="profile">
+                    <div class="photo">FOTO PIC</div>
+                    <div class="name">Regiana Respatyansah</div>
+                    <div class="qr-area">
+                        <div class="qr-placeholder"></div>
+                        <div class="phone">082311547440</div>
+                    </div>
+                </div>
+                <!-- Person 2 -->
+                <div class="profile">
+                    <div class="photo">FOTO PIC</div>
+                    <div class="name">Karyono</div>
+                    <div class="qr-area">
+                        <div class="qr-placeholder"></div>
+                        <div class="phone">081585137154</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Remarks & Signatures -->
+        <div class="sign-area">
+            <div class="checker-row">
+                <div class="box checker-box">
+                    <div class="box-title center">PEMERIKSA / <span class="text-blue">CHECKER</span></div>
+                    <div class="box-content">( . . . . . . . . . . . . . . . . . . )</div>
+                </div>
+                <div class="box checker-box">
+                    <div class="box-title center">PEMERIKSA / <span class="text-blue">CHECKER</span></div>
+                    <div class="box-content">( . . . . . . . . . . . . . . . . . . )</div>
+                </div>
+            </div>
+            
+            <div class="box keterangan-box">
+                <div class="box-title" style="border:none;">KETERANGAN / <span class="text-blue">REMAKE :</span></div>
+            </div>
+            
+            <div class="box tindakan-box">
+                <div class="box-title" style="border:none;">TINDAKAN / <span class="text-blue">ACTION TAKEN :</span></div>
+            </div>
+
+            <div class="bottom-sign-row">
+                <div class="box equipment-qr-box">
+                    <div class="box-title center">SCAN QR<br><span class="text-blue">EQUIPMENT TAG</span></div>
+                    <div class="box-content equipment-qr-content">
+                        <div class="equipment-qr-img-wrapper">
+                            <img src="https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=EQUIPMENT_ID" alt="Equipment QR Code" class="equipment-qr-img">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="box expert-box">
+                    <div class="box-title center">AHLI K3 UMUM<br><span class="text-blue">GENERAL OHS EXPERT</span></div>
+                    <div class="box-content">( . . . . . . . . . . . . . . . . . . )</div>
+                </div>
+            </div>
+        </div>
+        
+    </div>
+
+</div>
+
+</body>
+</html>
