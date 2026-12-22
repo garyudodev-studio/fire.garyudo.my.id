@@ -19,6 +19,7 @@ const UsersIcon = () => <Icon><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2
 const WrenchIcon = () => <Icon><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" /></Icon>;
 const SunIcon = () => <Icon size={16}><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" /></Icon>;
 const MoonIcon = () => <Icon size={16}><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" /></Icon>;
+const MenuGridIcon = () => <Icon><rect x="3.5" y="3.5" width="7" height="7" rx="1.6" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.6" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.6" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.6" /></Icon>;
 
 /** Returns initials (max 2 chars) from a display name */
 function getInitials(name: string): string {
@@ -137,7 +138,14 @@ export default function Sidebar({
     if (!mobileOpen) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [mobileOpen]);
 
   const setMobileMenu = (open: boolean) => {
@@ -187,6 +195,17 @@ export default function Sidebar({
   const visibleTree = navTree
     .filter((item) => role !== 'inspector' || item.name === 'Inspections' || item.name === 'Reports')
     .map((item) => (item.children ? { ...item, children: item.children } : item));
+
+  // Primary destinations shown in the mobile bottom tab bar.
+  const primaryTabs = visibleTree.filter((item) =>
+    ['/dashboard', '/dashboard/inspections', '/dashboard/reports'].includes(item.href)
+  );
+  const isTabActive = (href: string) =>
+    href === '/dashboard'
+      ? pathname === '/dashboard'
+      : pathname === href || pathname.startsWith(`${href}/`);
+  const isAnyTabActive = primaryTabs.some((tab) => isTabActive(tab.href));
+  const menuActive = mobileOpen || !isAnyTabActive;
 
   const displayName = userName || userEmail || 'Loading...';
 
@@ -339,46 +358,100 @@ export default function Sidebar({
       </aside>
 
       {/* ── Mobile Top Bar ── */}
-      <header className="md:hidden fixed top-0 left-0 right-0 z-40 h-14 flex items-center justify-between px-4 bg-ink-950/95 backdrop-blur-xl border-b border-line">
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => setMobileMenu(true)}
-            aria-label="Open menu"
-            className="p-2 -ml-2 rounded-lg text-ink-400 hover:text-ink-200 hover:bg-ink-800 transition-colors"
-          >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" />
-            </svg>
-          </button>
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-ember-600/15 text-ember-400 border border-ember-900/50">
-            <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 3 4 6v6c0 4.4 3.2 7.7 8 9 4.8-1.3 8-4.6 8-9V6l-8-3Z" />
-            </svg>
+      <header className="md:hidden fixed top-0 left-0 right-0 z-40 bg-ink-950/95 backdrop-blur-xl border-b border-line pt-[env(safe-area-inset-top)]">
+        <div className="flex h-14 items-center justify-between px-3">
+          <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => setMobileMenu(true)}
+              aria-label="Open menu"
+              aria-haspopup="dialog"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-300 transition-colors active:bg-ink-800 active:text-ink-100"
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" />
+              </svg>
+            </button>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-ember-600/15 text-ember-400 border border-ember-900/50">
+                <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3 4 6v6c0 4.4 3.2 7.7 8 9 4.8-1.3 8-4.6 8-9V6l-8-3Z" />
+                </svg>
+              </div>
+              <span className="font-semibold text-ink-100 tracking-tight">System Hub</span>
+            </div>
           </div>
-          <span className="font-semibold text-ink-100 tracking-tight">System Hub</span>
+          {onToggleTheme && (
+            <button
+              onClick={onToggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-400 transition-colors active:bg-ink-800 active:text-ink-100"
+            >
+              {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
+            </button>
+          )}
         </div>
-        {onToggleTheme && (
-          <button
-            onClick={onToggleTheme}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            className="p-2 rounded-lg text-ink-400 hover:text-ink-100 hover:bg-ink-800 transition-colors"
-          >
-            {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-          </button>
-        )}
       </header>
+
+      {/* ── Mobile Bottom Tab Bar ── */}
+      <nav
+        aria-label="Primary navigation"
+        className="md:hidden fixed inset-x-0 bottom-0 z-40 border-t border-line bg-ink-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl"
+      >
+        <div className="flex h-[58px] items-stretch">
+          {primaryTabs.map((tab) => {
+            const active = isTabActive(tab.href);
+            return (
+              <Link
+                key={tab.href}
+                href={tab.href}
+                aria-current={active ? 'page' : undefined}
+                className={`relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-colors ${
+                  active ? 'text-ember-300' : 'text-ink-500 active:text-ink-200'
+                }`}
+              >
+                {active && (
+                  <span aria-hidden="true" className="absolute left-1/2 top-0 h-0.5 w-8 -translate-x-1/2 rounded-full bg-ember-500" />
+                )}
+                <span className={active ? 'text-ember-400' : 'text-ink-400'}>{tab.icon}</span>
+                <span className="max-w-full truncate leading-none">{tab.name}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenu(true)}
+            aria-haspopup="dialog"
+            aria-expanded={mobileOpen}
+            aria-label="Open menu"
+            className={`relative flex min-h-[48px] flex-1 flex-col items-center justify-center gap-1 px-1 text-[11px] font-medium transition-colors ${
+              menuActive ? 'text-ember-300' : 'text-ink-500 active:text-ink-200'
+            }`}
+          >
+            {menuActive && (
+              <span aria-hidden="true" className="absolute left-1/2 top-0 h-0.5 w-8 -translate-x-1/2 rounded-full bg-ember-500" />
+            )}
+            <span className={menuActive ? 'text-ember-400' : 'text-ink-400'}><MenuGridIcon /></span>
+            <span className="leading-none">Menu</span>
+          </button>
+        </div>
+      </nav>
 
       {/* ── Mobile Drawer Menu ── */}
       {mobileOpen && (
         <div className="md:hidden fixed inset-0 z-50">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setMobileMenu(false)} />
-          <div className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] bg-ink-950 border-r border-line flex flex-col shadow-2xl">
-            <div className="h-14 flex items-center justify-between px-4 border-b border-line">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            className="absolute left-0 top-0 bottom-0 w-72 max-w-[85vw] bg-ink-950 border-r border-line flex flex-col shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+          >
+            <div className="h-14 shrink-0 flex items-center justify-between pl-4 pr-3 border-b border-line">
               <span className="font-semibold text-ink-100 tracking-tight">System Hub</span>
               <button
                 onClick={() => setMobileMenu(false)}
                 aria-label="Close menu"
-                className="p-2 -mr-2 rounded-lg text-ink-400 hover:text-ink-200 hover:bg-ink-800 transition-colors"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-ink-400 transition-colors active:bg-ink-800 active:text-ink-100"
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M18 6 6 18M6 6l12 12" />
@@ -395,15 +468,15 @@ export default function Sidebar({
 
                 return (
                   <div key={item.name} className="flex flex-col gap-0.5">
-                    <div className={`flex items-center rounded-lg transition-colors ${
+                    <div className={`flex items-center rounded-xl transition-colors ${
                       isActive || (hasChildren && childActive)
                         ? 'bg-ink-800/80 text-ember-300 font-medium border border-line/80 shadow-[inset_2px_0_0_var(--color-ember-500)]'
-                        : 'text-ink-400 border border-transparent'
+                        : 'text-ink-300 border border-transparent'
                     }`}>
                       <Link
                         href={item.href}
-                        onClick={() => { if (!hasChildren) setMobileMenu(false); }}
-                        className="flex items-center gap-3 px-3 py-2.5 flex-1 min-w-0"
+                        onClick={() => setMobileMenu(false)}
+                        className="flex min-h-[48px] items-center gap-3 px-3 py-3 flex-1 min-w-0"
                       >
                         <span className="shrink-0">{item.icon}</span>
                         <span className="text-sm truncate">{item.name}</span>
@@ -412,8 +485,9 @@ export default function Sidebar({
                         <button
                           type="button"
                           onClick={() => toggleMenu(item.name)}
-                          title={isOpen ? 'Collapse' : 'Expand'}
-                          className="p-2 mr-1.5 rounded-lg text-ink-500 hover:text-ink-300 hover:bg-ink-800 transition-colors"
+                          aria-label={isOpen ? `Collapse ${item.name}` : `Expand ${item.name}`}
+                          aria-expanded={isOpen}
+                          className="flex h-10 w-10 mr-1 items-center justify-center rounded-lg text-ink-500 transition-colors active:bg-ink-800 active:text-ink-200"
                         >
                           <svg
                             width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"
@@ -433,11 +507,11 @@ export default function Sidebar({
                               <Link
                                 key={child.name}
                                 href={child.href}
-                onClick={() => setMobileMenu(false)}
-                                className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm transition-colors ${
+                                onClick={() => setMobileMenu(false)}
+                                className={`flex min-h-[44px] items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
                                   childIsActive
                                     ? 'text-ember-400 font-medium bg-ink-800/60'
-                                    : 'text-ink-400 hover:text-ink-200 hover:bg-ink-800/40'
+                                    : 'text-ink-400 hover:text-ink-200 active:bg-ink-800/60'
                                 }`}
                               >
                                 <span className="shrink-0">{child.icon}</span>
@@ -454,19 +528,19 @@ export default function Sidebar({
             </div>
 
             <div className="p-3 border-t border-line space-y-2">
-              <div className="flex items-center gap-3 px-2 py-2 rounded-lg bg-ink-900/60 border border-line/50">
+              <div className="flex items-center gap-3 px-2 py-2 rounded-xl bg-ink-900/60 border border-line/50">
                 <UserAvatar imageUrl={userImage} name={userName} size="md" />
                 <div className="flex flex-col min-w-0">
                   <span className="text-sm font-medium text-ink-200 truncate">{displayName}</span>
                   <span className="text-[11px] text-ink-500 truncate capitalize">
                     {role === 'admin' ? 'Admin User' : role}
-                    {userScope && <span className="text-[10px] text-ember-400 block truncate">{userScope}</span>}
+                    {userScope && <span className="text-[11px] text-ember-400 block truncate">{userScope}</span>}
                   </span>
                 </div>
               </div>
               <button
                 onClick={handleSignOut}
-                className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-ink-400 hover:text-rose-300 hover:bg-rose-950/20 text-xs font-medium transition-colors"
+                className="w-full flex min-h-[44px] items-center gap-3 px-3 py-2.5 rounded-xl text-ink-400 hover:text-rose-300 active:bg-rose-950/30 text-xs font-medium transition-colors"
               >
                 <LogOutIcon />
                 <span>Sign Out</span>

@@ -6,14 +6,33 @@ import { getSupabaseClient } from '@/app/lib/supabaseClient';
 import InspectionDetailModal, { InspectionRecord } from '@/app/components/inspection/InspectionDetailModal';
 import ImprovementModal, { ImprovementRecord } from '@/app/components/inspection/ImprovementModal';
 import InspectionForm from '@/app/components/inspection/InspectionForm';
-import { printInspectionResults } from '@/app/lib/printInspectionResults';
 import { printResultReport } from '@/app/lib/printResultReport';
 import { getPeriodEndDate, equipmentExistsInPeriod } from '@/app/lib/equipmentPeriod';
 import { fetchAllRows } from '@/app/lib/pagedFetch';
 import ProtectedImage from '@/app/components/ui/ProtectedImage';
 import { AlertModal, AlertState } from '@/app/components/ui/CustomModal';
 import { isRefillSkipped } from '@/app/lib/inspectionRefill';
-import { PencilIcon, XIcon, CheckIcon } from '@/app/components/ui/icons';
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  ClockIcon,
+  PencilIcon,
+  PrintIcon,
+  SearchIcon,
+  XIcon,
+} from '@/app/components/ui/icons';
+import { ToolsMenu, type ToolsMenuSection } from '@/app/components/dashboard/ToolsMenu';
+import {
+  FilterRequired,
+  FilterSelect,
+  FilterToggle,
+  MetricCell,
+  MetricLedger,
+  Pagination,
+  ScoreCell,
+} from '@/app/components/dashboard/Ledger';
+import { printEquipmentTags } from '@/app/lib/equipmentPrint';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -47,7 +66,7 @@ function getTypeBadgeColor(type: string): string {
     case 'Fire Hydrant':        return 'tone-sky';
     case 'Fire Extinguisher':   return 'tone-orange';
     case 'Emergency Lamp':      return 'tone-amber';
-    default:                    return 'bg-white/[0.04] text-ink-300 border-line';
+    default:                    return 'border-line bg-ink-850 text-ink-300';
   }
 }
 
@@ -56,6 +75,13 @@ const TYPE_COLORS: Record<string, string> = {
   'Fire Alarm':          '#ef4444',
   'Fire Hydrant':        '#38bdf8',
   'Emergency Lamp':      '#fbbf24',
+};
+
+const TYPE_TEXT: Record<string, string> = {
+  'Fire Extinguisher':   'staff-type-orange',
+  'Fire Alarm':          'staff-tone-rose',
+  'Fire Hydrant':        'staff-type-sky',
+  'Emergency Lamp':      'staff-tone-amber',
 };
 
 const EQUIPMENT_TYPES = [
@@ -77,66 +103,6 @@ function formatMonthYear(monthYear: string): string {
 
 // ─── Sub-components ──────────────────────────────────────────────────────────
 
-function KpiCard({
-  label, value, sub, color = 'text-ink-100', borderColor = '',
-}: {
-  label: string; value: string | number; sub?: string;
-  color?: string; borderColor?: string;
-}) {
-  return (
-    <div className={`stat-card ${borderColor}`}>
-      <p className="stat-label">{label}</p>
-      <p className={`stat-value ${color}`}>{value}</p>
-      {sub && <p className="stat-sub">{sub}</p>}
-    </div>
-  );
-}
-
-function PassRateRing({ rate, addressed = 0 }: { rate: number; addressed?: number }) {
-  const r = 36;
-  const circ = 2 * Math.PI * r;
-  const dash = (rate / 100) * circ;
-  const color = rate >= 80 ? '#34d399' : rate >= 50 ? '#fbbf24' : '#f87171';
-  return (
-    <div className="panel p-5 flex flex-col items-center justify-center gap-2">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">Health Score</span>
-      <div className="relative flex items-center justify-center">
-        <svg width="96" height="96" viewBox="0 0 96 96">
-          <circle cx="48" cy="48" r={r} fill="none" stroke="var(--color-ink-700)" strokeWidth="8" />
-          <circle
-            cx="48" cy="48" r={r}
-            fill="none" stroke={color} strokeWidth="8"
-            strokeDasharray={`${dash} ${circ}`}
-            strokeLinecap="round"
-            transform="rotate(-90 48 48)"
-            style={{ transition: 'stroke-dasharray 0.8s cubic-bezier(.4,0,.2,1)' }}
-          />
-        </svg>
-        <span className="absolute text-xl font-bold" style={{ color }}>{rate}%</span>
-      </div>
-      <span className="text-xs text-ink-500">
-        {addressed > 0 ? `${addressed} resolved or in progress via CAPA` : 'Pass rate + CAPA'}
-      </span>
-    </div>
-  );
-}
-
-function FilterRequired({ scope = 'data' }: { scope?: string }) {
-  return (
-    <div className="py-10 flex flex-col items-center justify-center text-center gap-2">
-      <span className="inline-flex h-10 w-10 items-center justify-center rounded-full tone-sky">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-        </svg>
-      </span>
-      <p className="text-sm text-ink-300 font-medium">Select a filter to view {scope}</p>
-      <p className="text-xs text-ink-500 max-w-md">
-        Choose a <strong className="text-ink-300">Month</strong> (and optionally <strong className="text-ink-300">Week</strong>) above to see inspection results for that period.
-      </p>
-    </div>
-  );
-}
-
 /**
  * Equipment Type Breakdown
  * Shows: inspected_count / total_masterlist_count, plus pass count out of inspections
@@ -150,12 +116,10 @@ function TypeBreakdown({
   inspections,
   masterlist,
   periodText,
-  hasPeriodFilter,
 }: {
   inspections: InspectionRecord[];
   masterlist: EquipmentMaster[];
   periodText: string;
-  hasPeriodFilter: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   // Match inspected equipment by the real primary key and intersect with the masterlist,
@@ -181,212 +145,118 @@ function TypeBreakdown({
     return { type: t, totalEquip, inspectedCount, passCount, notInspected, passRate, coverage, inspections: typeInspected };
   }).filter((r) => r.totalEquip > 0 || r.inspectedCount > 0);
 
-  const maxEquip = Math.max(...rows.map((r) => Math.max(r.totalEquip, 1)));
-
   return (
     <div className="panel overflow-hidden">
-      {/* ── Toggle header (always visible) ── */}
+      {/* ── Toggle header ── */}
       <button
+        type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="w-full flex items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-white/[0.03]"
+        aria-expanded={expanded}
+        className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left transition-colors hover:bg-ink-950/40 sm:px-5"
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <svg
-            width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ChevronRightIcon
+            size={15}
             className={`shrink-0 text-ink-500 transition-transform duration-200 ${expanded ? 'rotate-90' : ''}`}
-          >
-            <polyline points="9 18 15 12 9 6" />
-          </svg>
+          />
           <div className="min-w-0">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-ink-200 flex items-center gap-2">
-              Equipment Coverage Breakdown
-              <span className="text-[10px] font-normal px-2.5 py-0.5 rounded-full border font-mono tone-ember">
-                Period: {periodText}
-              </span>
-            </h3>
-            <p className="text-[11px] text-ink-500 mt-0.5">
-              {hasPeriodFilter ? (
-                <>
-                  Masterlist total: <strong className="text-ink-300">{totalMasterlistAll}</strong> · Inspected:{' '}
-                  <strong className="text-sky-400">{uniqueAllInspected}/{totalMasterlistAll} ({overallCoverage}%)</strong>
-                </>
-              ) : (
-                'Select a month/week filter to view coverage data'
-              )}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <h3 className="text-sm font-medium text-ink-100">Equipment coverage</h3>
+              <span className="text-[11px] text-ink-500">{periodText}</span>
+            </div>
+            <p className="mt-0.5 text-[11px] leading-snug text-ink-500">
+              Masterlist total: <span className="font-medium tabular-nums text-ink-300">{totalMasterlistAll}</span>
+              <span className="mx-1.5 text-ink-600">·</span>
+              Inspected: <span className="font-medium tabular-nums text-ink-300">{uniqueAllInspected}/{totalMasterlistAll} ({overallCoverage}%)</span>
             </p>
           </div>
         </div>
 
-        {hasPeriodFilter && (
-          <span className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
-            overallPending === 0 ? 'tone-emerald' : 'tone-amber'
-          }`}>
-            {overallPending === 0 ? (
-              <>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                100% Inspected
-              </>
-            ) : (
-              <>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
-                {overallPending} Pending
-              </>
-            )}
-          </span>
-        )}
+        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium ${
+          overallPending === 0 ? 'tone-emerald' : 'tone-amber'
+        }`}>
+          {overallPending === 0 ? (
+            <>
+              <CheckIcon size={12} />
+              Complete
+            </>
+          ) : (
+            <>
+              <AlertTriangleIcon size={12} />
+              {overallPending} pending
+            </>
+          )}
+        </span>
       </button>
 
       {/* ── Collapsible body ── */}
       {expanded && (
-        <div className="px-5 pb-5 border-t border-line">
-          {!hasPeriodFilter ? (
-            <div className="py-8 flex flex-col items-center justify-center text-center gap-2">
-              <span className="inline-flex h-10 w-10 items-center justify-center rounded-full tone-sky">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="3" y="4" width="18" height="18" rx="2" />
-                  <line x1="16" y1="2" x2="16" y2="6" />
-                  <line x1="8" y1="2" x2="8" y2="6" />
-                  <line x1="3" y1="10" x2="21" y2="10" />
-                </svg>
-              </span>
-              <p className="text-sm text-ink-300 font-medium">Select a filter to view coverage data</p>
-              <p className="text-xs text-ink-500 max-w-md">
-                Choose a <strong className="text-ink-300">Month</strong> (and optionally <strong className="text-ink-300">Week</strong>) above to see how equipment in the masterlist has been inspected for that period.
-              </p>
-            </div>
-          ) : rows.length === 0 ? (
-            <div className="py-8 flex items-center justify-center text-ink-600 text-sm">
+        <div className="border-t border-line px-4 pb-4 pt-4 sm:px-5 sm:pb-5">
+          {rows.length === 0 ? (
+            <p className="py-6 text-center text-xs text-ink-500">
               No equipment data available for the selected filters.
-            </div>
+            </p>
           ) : (
-            <div className="space-y-4 pt-4">
+            <div className="space-y-4">
               {rows.map((r) => {
                 const col = TYPE_COLORS[r.type] ?? '#8b91a0';
-                const trackW   = r.totalEquip  > 0 ? (r.totalEquip   / maxEquip) * 100 : 0;
-                const inspW    = r.totalEquip  > 0 ? (r.inspectedCount / r.totalEquip) * 100 : 0;
-                const passW    = r.inspectedCount > 0 ? (r.passCount / r.inspectedCount) * 100 : 0;
+                const textTone = TYPE_TEXT[r.type] ?? 'text-ink-300';
+                const inspW = r.totalEquip > 0 ? (r.inspectedCount / r.totalEquip) * 100 : 0;
+                const passW = r.inspectedCount > 0 ? (r.passCount / r.inspectedCount) * 100 : 0;
 
                 return (
-                  <div key={r.type} className="space-y-1.5">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between text-xs gap-1">
-                      <span className="text-ink-200 font-semibold truncate">{r.type}</span>
-                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 text-ink-400">
-                        <span className="bg-ink-850 px-2 py-0.5 rounded border border-line text-[11px] sm:text-xs">
-                          Inspected: <strong className="text-ink-100">{r.inspectedCount}</strong> / <span className="text-ink-300">{r.totalEquip}</span>
+                  <div key={r.type} className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                      <span className="font-medium text-ink-200">{r.type}</span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-500">
+                        <span>
+                          Inspected{' '}
+                          <span className="font-medium tabular-nums text-ink-200">
+                            {r.inspectedCount}/{r.totalEquip}
+                          </span>
                         </span>
                         {r.passRate !== null && (
-                          <span style={{ color: col }} className="font-bold text-[11px] sm:text-xs">{r.passRate}% PASS</span>
+                          <span className={`font-medium ${textTone}`}>{r.passRate}% pass</span>
                         )}
                         {r.notInspected > 0 ? (
-                          <span className="tone-amber font-bold border px-2 py-0.5 rounded text-[10px] sm:text-[11px]">
-                            {r.notInspected} Not Yet Inspected
-                          </span>
+                          <span className="staff-tone-amber">{r.notInspected} not inspected</span>
                         ) : (
-                          <span className="tone-emerald inline-flex items-center gap-1 font-bold border px-2 py-0.5 rounded text-[10px] sm:text-[11px]">
+                          <span className="staff-tone-emerald inline-flex items-center gap-1">
                             <CheckIcon size={10} /> Complete
                           </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Three-layer bar */}
-                    <div className="relative h-3 rounded-full bg-ink-800 overflow-hidden" style={{ width: `${Math.max(trackW, 100)}%`, maxWidth: '100%' }}>
-                      {/* layer 1: inspected portion */}
+                    <div className="relative h-2 overflow-hidden rounded-full bg-ink-800">
                       <div
                         className="absolute left-0 top-0 h-full rounded-full transition-all duration-700"
                         style={{ width: `${inspW}%`, backgroundColor: `${col}40` }}
                       />
-                      {/* layer 2: pass portion */}
                       <div
                         className="absolute left-0 top-0 h-full rounded-full transition-all duration-700"
                         style={{ width: `${(inspW * passW) / 100}%`, backgroundColor: col }}
                       />
                     </div>
-
-                    {/* Coverage % details */}
-                    <div className="flex items-center justify-between text-[11px] text-ink-500">
-                      <span>
-                        {r.coverage}% of total masterlist equipment inspected in this period
-                      </span>
-                      {r.notInspected > 0 && (
-                        <span className="text-amber-400">
-                          {r.notInspected} equipment remaining for this period
-                        </span>
-                      )}
-                    </div>
                   </div>
                 );
               })}
 
-              {/* Alert banner if pending items remain */}
               {overallPending > 0 && (
-                <div className="mt-3 rounded-xl border tone-amber p-3.5 text-xs flex items-start gap-2.5">
-                  <svg className="mt-0.5 shrink-0" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-                    <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
-                  </svg>
-                  <div>
-                    <p className="font-bold">Inspection Period Incomplete ({periodText})</p>
-                    <p className="mt-0.5 opacity-80">
-                      <strong>{overallPending} out of {totalMasterlistAll}</strong> masterlist equipment have not been inspected during this period.
-                      Ensure all equipment items receive inspection.
-                    </p>
-                  </div>
+                <div className="flex items-start gap-2.5 rounded-lg border border-line bg-ink-850 px-3.5 py-3 text-[11px] leading-relaxed text-ink-500">
+                  <AlertTriangleIcon size={14} className="mt-0.5 shrink-0 staff-tone-amber" />
+                  <p>
+                    <span className="font-medium text-ink-200">
+                      {overallPending} of {totalMasterlistAll} equipment
+                    </span>{' '}
+                    not yet inspected during {periodText}. Complete the remaining inspections to finish this period.
+                  </p>
                 </div>
               )}
             </div>
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function Pagination({
-  total, page, pageSize, onChange,
-}: {
-  total: number; page: number; pageSize: number; onChange: (p: number) => void;
-}) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  if (totalPages <= 1) return null;
-
-  const pages: (number | '…')[] = [];
-  const win = 2;
-  const lo = Math.max(1, page - win);
-  const hi = Math.min(totalPages, page + win);
-  if (lo > 1) { pages.push(1); if (lo > 2) pages.push('…'); }
-  for (let i = lo; i <= hi; i++) pages.push(i);
-  if (hi < totalPages) { if (hi < totalPages - 1) pages.push('…'); pages.push(totalPages); }
-
-  return (
-    <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-4 py-3 border-t border-line bg-ink-950/40">
-      <span className="text-xs text-ink-500">
-        {total === 0 ? '0 results' : `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total}`}
-      </span>
-      <div className="flex items-center gap-1">
-        <button onClick={() => onChange(page - 1)} disabled={page <= 1}
-          className="px-2.5 py-1.5 rounded-lg text-xs text-ink-400 hover:bg-ink-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
-          ‹ Prev
-        </button>
-        {pages.map((p, idx) =>
-          p === '…' ? (
-            <span key={`e${idx}`} className="px-1.5 text-ink-600 text-xs">…</span>
-          ) : (
-            <button key={p} onClick={() => onChange(p as number)}
-              className={`w-7 h-7 rounded-lg text-xs font-medium transition-colors ${p === page ? 'bg-ember-600 text-white' : 'text-ink-400 hover:bg-ink-800'}`}>
-              {p}
-            </button>
-          )
-        )}
-        <button onClick={() => onChange(page + 1)} disabled={page >= totalPages}
-          className="px-2.5 py-1.5 rounded-lg text-xs text-ink-400 hover:bg-ink-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
-          Next ›
-        </button>
-      </div>
     </div>
   );
 }
@@ -412,6 +282,7 @@ export default function ReportsPage() {
   const [viewingRecord, setViewingRecord] = useState<InspectionRecord | null>(null);
   const [printing, setPrinting] = useState(false);
   const [printingReport, setPrintingReport] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [alertModal, setAlertModal] = useState<AlertState | null>(null);
 
   // Filters
@@ -421,6 +292,7 @@ export default function ReportsPage() {
   const [selectedFacility, setSelectedFacility] = useState('All');
   const [selectedMonth, setSelectedMonth] = useState(''); // "MM/YYYY" from inspection data
   const [selectedWeek,  setSelectedWeek]  = useState(''); // "Week N" from inspection data
+  const [showFilters, setShowFilters] = useState(false);
 
   // Tab & pagination
   const [activeTab,   setActiveTab]   = useState<TabKey>('uninspected');
@@ -647,6 +519,9 @@ export default function ReportsPage() {
     ? `${formatMonthYear(selectedMonth)}${selectedWeek ? `, ${selectedWeek}` : ''}`
     : 'All Recorded Dates';
 
+  const entityLabel = selectedEntity === 'All' ? 'All Entities' : selectedEntity;
+  const facilityLabel = selectedFacility === 'All' ? 'All Facilities' : selectedFacility;
+
   // Data is only shown once the user picks a period filter (month/week).
   const hasPeriodFilter = selectedMonth !== '' || selectedWeek !== '';
 
@@ -657,52 +532,8 @@ export default function ReportsPage() {
     if (records.length === 0) return;
     setPrinting(true);
     try {
-      // Build full equipment-joined records for all inspections so previous week matching works
-      const allPrintRecords = inspections.map((r) => {
-        const eq = equipmentById.get(r.equipment_id);
-        return {
-          ...r,
-          equipment: {
-            area: r.equipment?.area ?? eq?.area ?? null,
-            location: r.equipment?.location ?? eq?.location ?? null,
-            pic_1: eq?.pic_1 ?? null,
-            pic_2: eq?.pic_2 ?? null,
-          },
-        };
-      });
-
-      // Target records to print
-      const printRecords = records.map((r) => {
-        const eq = equipmentById.get(r.equipment_id);
-        return {
-          ...r,
-          equipment: {
-            area: r.equipment?.area ?? eq?.area ?? null,
-            location: r.equipment?.location ?? eq?.location ?? null,
-            pic_1: eq?.pic_1 ?? null,
-            pic_2: eq?.pic_2 ?? null,
-          },
-        };
-      });
-
-      // Pre-fetch digital signatures for all inspectors in target + previous week records
-      const inspectorNames = Array.from(
-        new Set(allPrintRecords.map((r) => r.inspector_name).filter(Boolean))
-      );
-      const signatures: Record<string, string | null> = {};
-      if (inspectorNames.length > 0) {
-        const { data } = await supabase
-          .from('pic')
-          .select('name, signature_url')
-          .in('name', inspectorNames);
-        if (data) {
-          data.forEach((p: { name: string; signature_url?: string | null }) => {
-            if (p.name) signatures[p.name] = p.signature_url || null;
-          });
-        }
-      }
-
-      await printInspectionResults(printRecords, signatures, allPrintRecords);
+      const { printInspectionRecords } = await import('@/app/lib/inspectionPrinting');
+      await printInspectionRecords(supabase, inspections, records, equipmentById);
     } catch (err) {
       setAlertModal({
         isOpen: true,
@@ -772,6 +603,212 @@ export default function ReportsPage() {
     }
   };
 
+  // ── Tools: Excel export + print uninspected masterlist / ID tags ──
+  const exportRows = useMemo(() => filteredInspections.map((r) => {
+    const eq = equipmentById.get(r.equipment_id);
+    const imp = improvementsMap.get(r.id);
+    const pass = r.status === 'PASS';
+    return {
+      no_id: r.equipment_no_id,
+      type: r.equipment_type,
+      entity: r.equipment?.entity ?? eq?.entity ?? '',
+      facility: r.equipment?.facility ?? eq?.facility ?? '',
+      area: r.equipment?.area ?? eq?.area ?? '',
+      location: r.equipment?.location ?? eq?.location ?? '',
+      inspection_date: r.inspection_date,
+      week: r.week,
+      month_year: r.month_year,
+      inspector_name: r.inspector_name,
+      result: pass ? (isRefillSkipped(r) ? 'PASS · REFILL' : 'PASS') : 'NEEDS ATTENTION',
+      capa_status: imp?.status ?? '',
+      remarks: r.remarks ?? '',
+      action_taken: imp?.action_taken ?? r.action_taken ?? '',
+      action_plan: imp?.action_plan ?? '',
+      capa_pic: imp?.pic_name ?? '',
+      target_date: imp?.target_date ?? '',
+      completion_date: imp?.completion_date ?? '',
+    };
+  }), [filteredInspections, equipmentById, improvementsMap]);
+
+  const uninspectedExportRows = useMemo(() => uninspectedRows.map((e) => ({
+    no_id: e.no_id,
+    type: e.type,
+    entity: e.entity ?? '',
+    facility: e.facility ?? '',
+    area: e.area ?? '',
+    location: e.location ?? '',
+    pic_1: e.pic_1?.name ?? '',
+    pic_2: e.pic_2?.name ?? '',
+  })), [uninspectedRows]);
+
+  const coverageExportRows = useMemo(() => EQUIPMENT_TYPES.map((type) => {
+    const typeMaster = filteredMasterlist.filter((e) => e.type === type);
+    const inspectedIds = new Set(
+      scopeInspections.filter((i) => i.equipment_type === type).map((i) => i.equipment_id)
+    );
+    const equipmentInspected = typeMaster.filter((e) => inspectedIds.has(e.id)).length;
+    const typeInspections = filteredInspections.filter((i) => i.equipment_type === type);
+    const pass = typeInspections.filter((i) => i.status === 'PASS').length;
+    return {
+      type,
+      totalEquipment: typeMaster.length,
+      equipmentInspected,
+      notInspected: Math.max(0, typeMaster.length - equipmentInspected),
+      inspections: typeInspections.length,
+      pass,
+      unsafe: typeInspections.length - pass,
+    };
+  }), [filteredMasterlist, scopeInspections, filteredInspections]);
+
+  const reportFilters = useMemo(() => {
+    const list: { label: string; value: string }[] = [];
+    if (searchQuery.trim()) list.push({ label: 'Search', value: searchQuery.trim() });
+    list.push({ label: 'Entity', value: entityLabel });
+    list.push({ label: 'Facility', value: facilityLabel });
+    list.push({ label: 'Type', value: selectedType === 'All' ? 'All Types' : selectedType });
+    list.push({ label: 'Period', value: periodText });
+    return list;
+  }, [searchQuery, entityLabel, facilityLabel, selectedType, periodText]);
+
+  const handleExport = async () => {
+    if (exporting) return;
+    if (filteredInspections.length === 0 && uninspectedRows.length === 0) return;
+    setExporting(true);
+    try {
+      const { exportInspectionReport } = await import('@/app/lib/opsExcel');
+      await exportInspectionReport({
+        rows: exportRows,
+        uninspected: uninspectedExportRows,
+        coverage: coverageExportRows,
+        entityLabel,
+        facilityLabel,
+        periodLabel: periodText,
+        filters: reportFilters,
+      });
+    } catch (err) {
+      setAlertModal({
+        isOpen: true,
+        title: 'Export Error',
+        message: err instanceof Error ? err.message : 'Failed to generate the Excel export.',
+        type: 'error',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handlePrintUninspectedMasterlist = async () => {
+    if (printing || uninspectedRows.length === 0) return;
+    setPrinting(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      let preparedBy = '';
+      let preparedByTitle = 'Safety Officer / HSE Dept.';
+      let signatureUrl: string | null = null;
+
+      if (session?.user) {
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('role, entity, facility, pic:pic_id(name, signature_url, entity, facility)')
+          .eq('id', session.user.id)
+          .single();
+        if (profile) {
+          preparedBy = profile.pic?.name || 'Prepared & Approved By';
+          signatureUrl = profile.pic?.signature_url || null;
+          const titleRole = profile.role === 'admin' ? 'Administrator / HSE Dept.' : 'Safety Inspector / HSE Dept.';
+          const scope = [profile.entity || profile.pic?.entity, profile.facility || profile.pic?.facility].filter(Boolean).join(' · ');
+          preparedByTitle = [titleRole, scope].filter(Boolean).join(' — ');
+        }
+      }
+
+      const { printMasterlist } = await import('@/app/lib/printMasterlist');
+      await printMasterlist({
+        records: uninspectedRows,
+        entity: entityLabel,
+        facility: facilityLabel,
+        preparedBy,
+        preparedByTitle,
+        signatureUrl,
+        showExitLampColumn: false,
+      });
+    } catch (err) {
+      setAlertModal({
+        isOpen: true,
+        title: 'Print Error',
+        message: err instanceof Error ? err.message : 'Failed to generate printable masterlist.',
+        type: 'error',
+      });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handlePrintUninspectedTags = async () => {
+    if (printing || uninspectedRows.length === 0) return;
+    setPrinting(true);
+    try {
+      await printEquipmentTags(uninspectedRows);
+    } catch (err) {
+      setAlertModal({
+        isOpen: true,
+        title: 'Print Error',
+        message: err instanceof Error ? err.message : 'Failed to load ID tag templates.',
+        type: 'error',
+      });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const toolsBusy = printing || printingReport || exporting;
+  const toolsMenuSections: ToolsMenuSection[] = [
+    {
+      title: 'Data',
+      items: [
+        {
+          icon: 'export',
+          label: exporting ? 'Exporting…' : `Export Excel${hasPeriodFilter ? ' (filtered)' : ''}`,
+          hint: 'Download the inspection report, uninspected equipment and coverage summary',
+          disabled: exporting || !hasPeriodFilter || (filteredInspections.length === 0 && uninspectedRows.length === 0),
+          onClick: () => { void handleExport(); },
+        },
+      ],
+    },
+    {
+      title: 'Print',
+      items: [
+        {
+          icon: 'print',
+          label: 'Result report',
+          hint: 'Print the Inspection & CAPA Result Report (A4 portrait)',
+          disabled: toolsBusy || !hasPeriodFilter || filteredInspections.length === 0,
+          onClick: () => { void handlePrintReport(); },
+        },
+        {
+          icon: 'checklist',
+          label: 'Checklists (filtered)',
+          hint: 'Print filled inspection checklists for the filtered results',
+          disabled: toolsBusy || !hasPeriodFilter || filteredInspections.length === 0,
+          onClick: handlePrintFiltered,
+        },
+        {
+          icon: 'print',
+          label: 'Uninspected masterlist',
+          hint: 'Print the uninspected equipment masterlist (A4 landscape)',
+          disabled: toolsBusy || !hasPeriodFilter || uninspectedRows.length === 0,
+          onClick: () => { void handlePrintUninspectedMasterlist(); },
+        },
+        {
+          icon: 'tag',
+          label: 'Uninspected ID tags',
+          hint: 'Print ID tags for uninspected equipment',
+          disabled: toolsBusy || !hasPeriodFilter || uninspectedRows.length === 0,
+          onClick: () => { void handlePrintUninspectedTags(); },
+        },
+      ],
+    },
+  ];
+
   // ─── Render ──────────────────────────────────────────────────────────────
 
   const renderTable = (rows: InspectionRecord[], tab: TabKey, page: number, setPage: (p: number) => void) => {
@@ -779,23 +816,23 @@ export default function ReportsPage() {
     return (
       <div>
         {loading ? (
-          <div className="py-20 text-center text-ink-500 flex flex-col items-center gap-3">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
-            <p className="text-sm">Loading reports…</p>
+          <div className="flex flex-col items-center justify-center gap-3 py-16 text-ink-500">
+            <div className="h-7 w-7 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
+            <p className="text-xs">Loading records…</p>
           </div>
         ) : rows.length === 0 ? (
-          <div className="py-16 text-center text-ink-500">
-            <div className={`inline-flex h-12 w-12 items-center justify-center rounded-full mb-4 ${isUnsafe ? 'tone-emerald' : 'tone-sky'}`}>
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                {isUnsafe ? <polyline points="20 6 9 17 4 12" /> : <circle cx="12" cy="12" r="9" />}
-              </svg>
-            </div>
-            <p className="text-sm">{isUnsafe ? 'Great news! No unsafe conditions found.' : 'No safe records match your filters.'}</p>
+          <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
+            <span className={`inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-ink-850 ${isUnsafe ? 'staff-tone-emerald' : 'text-ink-500'}`}>
+              <CheckIcon size={17} />
+            </span>
+            <p className="text-sm text-ink-400">
+              {isUnsafe ? 'No unsafe conditions found for this period.' : 'No safe records match your filters.'}
+            </p>
           </div>
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="mobile-cards w-full text-left">
+              <table className="mobile-cards w-full min-w-[1040px] text-left">
                 <thead>
                   <tr className="border-b border-line bg-ink-950/40">
                     <th className="th">Equipment ID</th>
@@ -814,87 +851,93 @@ export default function ReportsPage() {
                     const facility = item.equipment?.facility ?? '';
                     const imp = improvementsMap.get(item.id);
                     const impStatus = imp?.status || 'OPEN';
+                    const impLabel = impStatus === 'RESOLVED' ? 'Resolved' : impStatus === 'IN_PROGRESS' ? 'In progress' : 'Open';
                     return (
                       <tr
                         key={item.id}
                         onClick={() => setViewingRecord(item)}
-                        className={`transition-colors cursor-pointer hover:bg-ink-700/10`}
+                        className="cursor-pointer transition-colors hover:bg-ink-950/40"
                       >
-                        <td data-label="Equipment ID" className={`td font-bold ${isUnsafe ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        <td data-label="Equipment ID" className={`td font-semibold ${isUnsafe ? 'staff-tone-rose' : 'staff-tone-emerald'}`}>
                           {item.equipment_no_id}
                         </td>
                         <td data-label="Type" className="td">
-                          <span className={`inline-flex items-center rounded-lg border px-2 py-1 text-xs font-medium ${getTypeBadgeColor(item.equipment_type)}`}>
+                          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${getTypeBadgeColor(item.equipment_type)}`}>
                             {item.equipment_type}
                           </span>
                         </td>
                         <td data-label="Entity / Facility" className="td text-xs">
-                          {entity && <div className="text-ink-200 font-medium">{entity}</div>}
-                          {facility && <div className="text-ink-500 text-[11px]">{facility}</div>}
-                          {!entity && !facility && <span className="text-ink-600 italic">—</span>}
+                          {entity && <div className="font-medium text-ink-200">{entity}</div>}
+                          {facility && <div className="text-[11px] text-ink-500">{facility}</div>}
+                          {!entity && !facility && <span className="italic text-ink-600">—</span>}
                         </td>
                         <td data-label="Date / Period" className="td text-xs text-ink-300">
                           <div>{item.inspection_date}</div>
-                          <div className="text-ink-500 text-[11px]">{item.week} ({item.month_year})</div>
+                          <div className="text-[11px] text-ink-500">{item.week} ({item.month_year})</div>
                         </td>
                         <td data-label="Inspector" className="td text-xs text-ink-200">{item.inspector_name}</td>
-                        <td data-label="Remarks" className="td text-xs text-ink-400 max-w-[180px] truncate">
-                          {item.remarks || <span className="italic text-ink-600">No remarks</span>}
+                        <td data-label="Remarks" className="td text-xs text-ink-400">
+                          {item.remarks ? (
+                            <span className="block max-w-[180px] truncate" title={item.remarks}>{item.remarks}</span>
+                          ) : (
+                            <span className="italic text-ink-600">No remarks</span>
+                          )}
                         </td>
                         {isUnsafe && (
                           <td data-label="CAPA Status" className="td text-xs">
-                            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${
                                 impStatus === 'RESOLVED'
                                   ? 'tone-emerald'
                                   : impStatus === 'IN_PROGRESS'
                                   ? 'tone-amber'
                                   : 'tone-rose'
                               }`}>
-                                {impStatus}
+                                {impLabel}
                               </span>
                               <button
+                                type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setActiveImprovementInspection(item);
                                   setActiveExistingImprovement(imp || null);
                                 }}
-                                className="px-2 py-1 rounded bg-ink-800 hover:bg-ink-700 text-[11px] text-ink-200 border border-line font-medium shrink-0"
+                                className="btn btn-ghost min-h-[28px] shrink-0 px-2 py-1 text-[11px]"
                               >
-                                {imp ? 'Edit CAPA' : '+ Log Fix'}
+                                {imp ? 'Edit CAPA' : '+ Log fix'}
                               </button>
                             </div>
                           </td>
                         )}
                         <td data-label="Action" className="td text-right">
-                          <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
+                          <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
                             {userRole === 'admin' && (
                               <button
+                                type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setEditingRecord(item);
                                 }}
-                                className="btn btn-ghost text-xs px-2.5 py-1 text-amber-400 hover:bg-amber-950/30 font-medium"
-                                title="Edit this inspection log to correct human error (Admin Only)"
+                                className="btn btn-ghost min-h-[30px] gap-1.5 px-2.5 py-1 text-[11px] text-ink-300"
+                                title="Edit this inspection log to correct human error (Admin only)"
                               >
                                 <PencilIcon size={12} /> Edit
                               </button>
                             )}
                             <button
+                              type="button"
                               onClick={(e) => { e.stopPropagation(); handlePrintSingle(item); }}
                               disabled={printing}
-                              className={`btn btn-ghost text-xs px-2.5 py-1 ${isUnsafe ? 'text-rose-400 hover:bg-ink-700/20' : 'text-emerald-400 hover:bg-ink-700/20'}`}
+                              aria-label={`Print checklist for ${item.equipment_no_id}`}
+                              className="icon-btn h-[30px] w-[30px]"
                               title="Print A4 checklist for this inspection"
                             >
-                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <polyline points="6 9 6 2 18 2 18 9" />
-                                <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-                                <rect x="6" y="14" width="12" height="8" rx="1" />
-                              </svg>
+                              <PrintIcon size={13} />
                             </button>
                             <button
+                              type="button"
                               onClick={(e) => { e.stopPropagation(); setViewingRecord(item); }}
-                              className={`btn btn-ghost text-xs px-3 py-1 ${isUnsafe ? 'text-rose-400 hover:bg-ink-700/20' : 'text-emerald-400 hover:bg-ink-700/20'}`}
+                              className="btn btn-ghost min-h-[30px] px-3 py-1 text-[11px] text-ink-200"
                             >
                               Details
                             </button>
@@ -923,18 +966,16 @@ export default function ReportsPage() {
     return (
       <div>
         {loading ? (
-          <div className="py-20 text-center text-ink-500 flex flex-col items-center gap-3">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
-            <p className="text-sm">Loading equipment…</p>
+          <div className="flex flex-col items-center justify-center gap-3 py-16 text-ink-500">
+            <div className="h-7 w-7 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
+            <p className="text-xs">Loading equipment…</p>
           </div>
         ) : uninspSlice.length === 0 ? (
-          <div className="py-16 text-center text-ink-500">
-            <div className="inline-flex h-12 w-12 items-center justify-center rounded-full mb-4 tone-emerald">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
-            </div>
-            <p className="text-sm">
+          <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-ink-850 staff-tone-emerald">
+              <CheckIcon size={17} />
+            </span>
+            <p className="max-w-md text-sm text-ink-400">
               {notInspectedCount === 0
                 ? 'All equipment in the masterlist has been inspected. No pending items.'
                 : 'No uninspected equipment match your filters.'}
@@ -943,7 +984,7 @@ export default function ReportsPage() {
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="mobile-cards w-full text-left">
+              <table className="mobile-cards w-full min-w-[760px] text-left">
                 <thead>
                   <tr className="border-b border-line bg-ink-950/40">
                     <th className="th">Equipment ID</th>
@@ -955,27 +996,25 @@ export default function ReportsPage() {
                 </thead>
                 <tbody className="divide-y divide-line">
                   {uninspSlice.map((equip) => (
-                    <tr key={equip.id} className="transition-colors hover:bg-ink-700/10">
-                      <td data-label="Equipment ID" className="td font-bold text-amber-400">{equip.no_id}</td>
+                    <tr key={equip.id} className="transition-colors hover:bg-ink-950/40">
+                      <td data-label="Equipment ID" className="td font-semibold staff-tone-amber">{equip.no_id}</td>
                       <td data-label="Type" className="td">
-                        <span className={`inline-flex items-center rounded-lg border px-2 py-1 text-xs font-medium ${getTypeBadgeColor(equip.type)}`}>
+                        <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${getTypeBadgeColor(equip.type)}`}>
                           {equip.type}
                         </span>
                       </td>
                       <td data-label="Entity / Facility" className="td text-xs">
-                        {equip.entity && <div className="text-ink-200 font-medium">{equip.entity}</div>}
-                        {equip.facility && <div className="text-ink-500 text-[11px]">{equip.facility}</div>}
-                        {!equip.entity && !equip.facility && <span className="text-ink-600 italic">—</span>}
+                        {equip.entity && <div className="font-medium text-ink-200">{equip.entity}</div>}
+                        {equip.facility && <div className="text-[11px] text-ink-500">{equip.facility}</div>}
+                        {!equip.entity && !equip.facility && <span className="italic text-ink-600">—</span>}
                       </td>
                       <td data-label="Area / Location" className="td text-xs text-ink-300">
                         {[equip.area, equip.location].filter(Boolean).join(' · ') || (equip.area || '—')}
                       </td>
                       <td data-label="Status" className="td text-right">
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border tone-amber">
-                          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                            <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                          </svg>
-                          Not Inspected
+                        <span className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium tone-amber">
+                          <AlertTriangleIcon size={11} />
+                          Not inspected
                         </span>
                       </td>
                     </tr>
@@ -997,97 +1036,87 @@ export default function ReportsPage() {
 
   // ★ Professional Inspection Result Report table
   const renderReport = () => {
-    const entityLabel = selectedEntity === 'All' ? 'All Entities' : selectedEntity;
-    const facilityLabel = selectedFacility === 'All' ? 'All Facilities' : selectedFacility;
-
     return (
       <div>
         {loading ? (
-          <div className="py-20 text-center text-ink-500 flex flex-col items-center gap-3">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
-            <p className="text-sm">Loading report…</p>
+          <div className="flex flex-col items-center justify-center gap-3 py-16 text-ink-500">
+            <div className="h-7 w-7 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
+            <p className="text-xs">Loading report…</p>
           </div>
         ) : reportSlice.length === 0 ? (
-          <div className="py-16 text-center text-ink-500">
-            <div className="inline-flex h-12 w-12 items-center justify-center rounded-full mb-4 tone-sky">
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                <polyline points="14 2 14 8 20 8" />
-              </svg>
-            </div>
-            <p className="text-sm">No inspection results match your filters.</p>
+          <div className="flex flex-col items-center justify-center gap-2 px-6 py-14 text-center">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-ink-850 text-ink-500">
+              <SearchIcon size={17} />
+            </span>
+            <p className="text-sm text-ink-400">No inspection results match your filters.</p>
           </div>
         ) : (
           <>
-            {/* ── Report header: logo + entity/facility + period ── */}
-            <div className="border-b border-line bg-ink-950/40 px-4 sm:px-5 py-4">
-              <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
-                {/* Logo + info */}
-                <div className="flex items-center gap-3 sm:gap-4 min-w-0 flex-1">
+            {/* ── Report masthead ── */}
+            <div className="border-b border-line bg-ink-950/40 px-4 py-4 sm:px-5">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex min-w-0 items-center gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/logoyj.jpeg"
-                    alt="Company logo"
-                    className="h-10 w-10 sm:h-14 sm:w-14 rounded-xl border border-line bg-white object-contain p-1 shrink-0"
+                    alt=""
+                    className="h-10 w-10 shrink-0 rounded-lg border border-line bg-white object-contain p-1 sm:h-11 sm:w-11"
                     draggable={false}
                   />
-                  <div className="min-w-0 flex-1">
-                    <h3 className="text-base sm:text-lg font-bold tracking-tight text-ink-100">Inspection Result Report</h3>
-                    <p className="text-xs text-ink-400 mt-0.5">
-                      <span className="font-semibold text-ember-500">{entityLabel}</span>
-                      <span className="text-ink-500 mx-1.5">·</span>
-                      <span className="font-semibold text-ink-200">{facilityLabel}</span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold tracking-tight text-ink-100">Inspection Result Report</h3>
+                    <p className="mt-0.5 text-xs text-ink-400">
+                      <span className="font-medium text-ink-200">{entityLabel}</span>
+                      <span className="mx-1.5 text-ink-600">·</span>
+                      <span className="text-ink-300">{facilityLabel}</span>
                     </p>
-                    <p className="text-[11px] text-ink-500 mt-0.5">
-                      Period: <span className="text-ink-300">{periodText}</span> ·{' '}
-                      <span className="text-ink-300">{totalInspections}</span> inspection results
+                    <p className="mt-0.5 text-[11px] text-ink-500">
+                      {periodText} <span className="mx-1 text-ink-600">·</span>{' '}
+                      <span className="tabular-nums text-ink-300">{totalInspections}</span> inspection results
                     </p>
                   </div>
                 </div>
-                {/* Health score + print */}
-                <div className="flex flex-wrap items-center sm:items-end gap-2 sm:gap-3 shrink-0">
-                  <div className="flex flex-col items-start sm:items-end gap-1">
-                    <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${healthScore >= 80 ? 'tone-emerald' : 'tone-amber'}`}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                      {healthScore}% Pass Rate
+
+                <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium tabular-nums ${
+                      healthScore >= 80 ? 'tone-emerald' : 'tone-amber'
+                    }`}>
+                      {healthScore >= 80 ? <CheckIcon size={12} /> : <AlertTriangleIcon size={12} />}
+                      {healthScore}% health score
                     </span>
-                    <span className="text-[10px] sm:text-[11px] text-ink-500 leading-tight">
-                      {safeCount} PASS · {resolvedCount} Resolved · {inProgressCount} In Progress · {openCount} Needs Action
+                    <span className="text-[11px] leading-tight text-ink-500">
+                      {safeCount} pass · {resolvedCount} resolved · {inProgressCount} in progress · {openCount} open
                     </span>
                   </div>
                   <button
+                    type="button"
                     onClick={handlePrintReport}
                     disabled={printingReport || !hasPeriodFilter || filteredInspections.length === 0}
-                    className="btn btn-primary text-xs flex items-center gap-1.5 px-3 py-2"
+                    className="btn btn-ghost min-h-[34px] shrink-0 gap-1.5 px-3 py-1.5 text-xs"
                     title="Print professional result report (A4 landscape)"
                   >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <polyline points="6 9 6 2 18 2 18 9" />
-                      <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-                      <rect x="6" y="14" width="12" height="8" rx="1" />
-                    </svg>
-                    {printingReport ? 'Preparing…' : `Print Report (${filteredInspections.length})`}
+                    <PrintIcon size={13} />
+                    {printingReport ? 'Preparing…' : 'Print Report'}
                   </button>
                 </div>
               </div>
             </div>
 
             {/* ── Report table with inspection photos & CAPA tracking ── */}
-            <div className="overflow-x-auto w-full">
+            <div className="w-full overflow-x-auto">
               {/* Desktop table — hidden on mobile, card layout below handles small screens */}
-              <table className="mobile-cards w-full text-left">
+              <table className="mobile-cards w-full min-w-[1160px] table-fixed text-left">
                 <thead className="hidden md:table-header-group">
                   <tr className="border-b border-line bg-ink-950/40">
-                    <th className="th w-[115px] shrink-0">Photo</th>
-                    <th className="th w-[105px]">Equipment ID</th>
-                    <th className="th w-[120px]">Type</th>
-                    <th className="th w-[130px]">Entity / Facility</th>
-                    <th className="th w-[115px]">Date / Period</th>
-                    <th className="th w-[105px]">Inspector</th>
-                    <th className="th w-[135px]">Status / CAPA</th>
-                    <th className="th min-w-[240px]">Findings &amp; Corrective Action</th>
+                    <th className="th w-[136px]">Photo</th>
+                    <th className="th w-[104px]">Equipment ID</th>
+                    <th className="th w-[132px]">Type</th>
+                    <th className="th w-[128px]">Entity / Facility</th>
+                    <th className="th w-[112px]">Date / Period</th>
+                    <th className="th w-[110px]">Inspector</th>
+                    <th className="th w-[140px]">Status / CAPA</th>
+                    <th className="th">Findings &amp; Corrective Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -1099,32 +1128,34 @@ export default function ReportsPage() {
                     const improvement = improvementsMap.get(item.id);
                     const beforePhoto = photos.length > 0 ? photos[0] : (improvement?.before_photo_url || null);
                     const afterPhoto = improvement?.after_photo_url || null;
+                    const capaStatus = improvement?.status || 'OPEN';
+                    const capaLabel = capaStatus === 'RESOLVED' ? 'Resolved' : capaStatus === 'IN_PROGRESS' ? 'In progress' : 'Open';
 
                     return (
                       <tr
                         key={item.id}
                         onClick={() => setViewingRecord(item)}
-                        className={`transition-colors cursor-pointer hover:bg-ink-700/10`}
+                        className="cursor-pointer align-top transition-colors hover:bg-ink-950/40"
                       >
                         <td data-label="Photo" className="td align-top">
                           <div className="flex items-center gap-1.5">
                             {beforePhoto ? (
-                              <div className="relative group shrink-0">
+                              <div className="relative shrink-0">
                                 <ProtectedImage
                                   src={beforePhoto}
                                   alt={`${item.equipment_no_id} inspection photo`}
                                   onPreview={() => setViewingRecord(item)}
-                                  className="h-11 w-12 rounded-lg border border-line object-cover"
+                                  className="h-11 w-12 rounded-md border border-line object-cover"
                                 />
                                 {afterPhoto && (
-                                  <span className="absolute -bottom-1 -left-1 bg-rose-950/90 text-rose-300 border border-rose-800 text-[8px] font-bold px-1 rounded">
+                                  <span className="absolute -bottom-1 -left-1 rounded border px-1 text-[11px] font-medium leading-tight tone-rose">
                                     Before
                                   </span>
                                 )}
                               </div>
                             ) : !afterPhoto ? (
-                              <span className="inline-flex h-11 w-12 items-center justify-center rounded-lg border border-line bg-ink-850 text-ink-600 shrink-0">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
+                              <span className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-md border border-line bg-ink-850 text-ink-600">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
                                   <rect x="3" y="3" width="18" height="18" rx="2" />
                                   <circle cx="9" cy="9" r="2" />
                                   <path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21" />
@@ -1133,91 +1164,77 @@ export default function ReportsPage() {
                             ) : null}
 
                             {afterPhoto && (
-                              <div className="relative group shrink-0">
+                              <div className="relative shrink-0">
                                 <ProtectedImage
                                   src={afterPhoto}
                                   alt={`${item.equipment_no_id} fixed photo`}
                                   onPreview={() => setViewingRecord(item)}
-                                  className="h-11 w-12 rounded-lg border border-emerald-500/50 object-cover"
+                                  className="h-11 w-12 rounded-md border border-emerald-500/50 object-cover"
                                 />
-                                <span className="absolute -bottom-1 -right-1 bg-emerald-950/90 text-emerald-300 border border-emerald-800 text-[8px] font-bold px-1 rounded">
+                                <span className="absolute -bottom-1 -right-1 rounded border px-1 text-[11px] font-medium leading-tight tone-emerald">
                                   Fixed
                                 </span>
                               </div>
                             )}
                           </div>
                         </td>
-                        <td data-label="Equipment ID" className={`td font-bold align-top ${isPass ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        <td data-label="Equipment ID" className={`td align-top font-semibold ${isPass ? 'staff-tone-emerald' : 'staff-tone-rose'}`}>
                           {item.equipment_no_id}
                         </td>
                         <td data-label="Type" className="td align-top">
-                          <span className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-xs font-medium ${getTypeBadgeColor(item.equipment_type)}`}>
+                          <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${getTypeBadgeColor(item.equipment_type)}`}>
                             {item.equipment_type}
                           </span>
                         </td>
                         <td data-label="Entity / Facility" className="td text-xs align-top">
-                          {entity && <div className="text-ink-200 font-medium">{entity}</div>}
-                          {facility && <div className="text-ink-500 text-[11px]">{facility}</div>}
-                          {!entity && !facility && <span className="text-ink-600 italic">—</span>}
+                          {entity && <div className="font-medium text-ink-200">{entity}</div>}
+                          {facility && <div className="text-[11px] text-ink-500">{facility}</div>}
+                          {!entity && !facility && <span className="italic text-ink-600">—</span>}
                         </td>
                         <td data-label="Date / Period" className="td text-xs text-ink-300 align-top">
                           <div>{item.inspection_date}</div>
-                          <div className="text-ink-500 text-[11px]">{item.week} ({item.month_year})</div>
+                          <div className="text-[11px] text-ink-500">{item.week} ({item.month_year})</div>
                         </td>
                         <td data-label="Inspector" className="td text-xs text-ink-200 align-top">
                           {item.inspector_name}
                         </td>
                         <td data-label="Status / CAPA" className="td align-top">
-                          {(() => {
-                            if (!isPass) {
-                              const capaStatus = improvement?.status || 'OPEN';
-                              const capaResolved = capaStatus === 'RESOLVED';
-                              const capaInProgress = capaStatus === 'IN_PROGRESS';
-                              return (
-                                <div className="flex flex-col gap-1.5 items-start md:items-start">
-                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${
-                                    capaResolved ? 'tone-emerald' : capaInProgress ? 'tone-amber' : 'tone-rose'
-                                  }`}>
-                                    {capaResolved ? (
-                                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                        <polyline points="20 6 9 17 4 12" />
-                                      </svg>
-                                    ) : capaInProgress ? (
-                                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                        <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                                      </svg>
-                                    ) : (
-                                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                                        <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-                                      </svg>
-                                    )}
-                                    {capaStatus}
-                                  </span>
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setActiveImprovementInspection(item);
-                                      setActiveExistingImprovement(improvement || null);
-                                    }}
-                                    className="px-2 py-0.5 rounded bg-ink-800 hover:bg-ink-700 text-[10px] text-ink-200 border border-line font-medium shrink-0"
-                                  >
-                                    {improvement ? 'Edit CAPA' : '+ Log Fix'}
-                                  </button>
-                                </div>
-                              );
-                            }
-                            return (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border tone-emerald whitespace-nowrap">
-                                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                  <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                                {isRefillSkipped(item) ? 'PASS · REFILL' : 'PASS'}
+                          {isPass ? (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium tone-emerald">
+                              <CheckIcon size={11} />
+                              {isRefillSkipped(item) ? 'PASS · Refill' : 'PASS'}
+                            </span>
+                          ) : (
+                            <div className="flex min-w-0 flex-col items-start gap-1.5">
+                              <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                capaStatus === 'RESOLVED'
+                                  ? 'tone-emerald'
+                                  : capaStatus === 'IN_PROGRESS'
+                                    ? 'tone-amber'
+                                    : 'tone-rose'
+                              }`}>
+                                {capaStatus === 'RESOLVED'
+                                  ? <CheckIcon size={11} />
+                                  : capaStatus === 'IN_PROGRESS'
+                                    ? <ClockIcon size={11} />
+                                    : <AlertTriangleIcon size={11} />}
+                                {capaLabel}
                               </span>
-                            );
-                          })()}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveImprovementInspection(item);
+                                  setActiveExistingImprovement(improvement || null);
+                                }}
+                                className="btn btn-ghost min-h-[28px] shrink-0 px-2 py-1 text-[11px]"
+                              >
+                                {improvement ? 'Edit CAPA' : '+ Log fix'}
+                              </button>
+                            </div>
+                          )}
                         </td>
-                        <td data-label="Findings & Actions" className="td text-xs text-ink-400 align-top">
+                        <td data-label="Findings & Actions" className="td whitespace-normal break-words text-xs align-top">
                           <div className="leading-snug">
                             {item.remarks ? (
                               <span className="text-ink-200">{item.remarks}</span>
@@ -1226,28 +1243,23 @@ export default function ReportsPage() {
                             )}
                           </div>
                           {improvement && (
-                            <div className="mt-1.5 p-2 rounded-lg bg-ink-950/70 border border-line text-[11px] text-ink-300 space-y-1">
+                            <div className="mt-1.5 space-y-1 rounded-md border border-line bg-ink-950/40 px-2.5 py-2 text-[11px] leading-snug">
                               {(improvement.action_taken || improvement.action_plan) && (
-                                <div className="break-words leading-tight">
-                                  <strong className="text-ink-400">Action: </strong>
+                                <div className="break-words">
+                                  <span className="text-ink-500">Action: </span>
                                   <span className="text-ink-200">{improvement.action_taken || improvement.action_plan}</span>
                                 </div>
                               )}
-                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-ink-400 text-[10px] pt-0.5">
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
                                 {improvement.pic_name && (
-                                  <div>
-                                    <strong className="text-ink-400">PIC: </strong>
-                                    <span className="text-ink-300">{improvement.pic_name}</span>
-                                  </div>
+                                  <span className="text-ink-500">
+                                    PIC: <span className="text-ink-300">{improvement.pic_name}</span>
+                                  </span>
                                 )}
                                 {improvement.completion_date ? (
-                                  <div className="text-emerald-400 font-medium">
-                                    Done: {improvement.completion_date}
-                                  </div>
+                                  <span className="staff-tone-emerald">Done: {improvement.completion_date}</span>
                                 ) : improvement.target_date ? (
-                                  <div className="text-amber-400">
-                                    Target: {improvement.target_date}
-                                  </div>
+                                  <span className="staff-tone-amber">Target: {improvement.target_date}</span>
                                 ) : null}
                               </div>
                             </div>
@@ -1271,46 +1283,46 @@ export default function ReportsPage() {
     );
   };
 
+  const reportTabs: { key: TabKey; label: string; shortLabel: string; count: number; tone: 'amber' | 'rose' | 'emerald' | 'sky' }[] = [
+    { key: 'uninspected', label: 'Uninspected Equipment', shortLabel: 'Uninspected', count: notInspectedCount, tone: 'amber' },
+    { key: 'unsafe', label: 'Unsafe Conditions', shortLabel: 'Unsafe', count: unsafeCount, tone: 'rose' },
+    { key: 'safe', label: 'Safe Conditions', shortLabel: 'Safe', count: safeCount, tone: 'emerald' },
+    { key: 'report', label: 'Result Report', shortLabel: 'Report', count: totalInspections, tone: 'sky' },
+  ];
+
   return (
     <>
-      <div className="p-3 sm:p-4 md:p-8">
-        <div className="mx-auto max-w-7xl space-y-6">
+      <div className="staff-dashboard min-h-screen w-full bg-ink-950 p-3 text-ink-200 sm:p-4 md:p-6 lg:p-8">
+        <div className="mx-auto w-full max-w-[1600px] min-w-0 space-y-4 sm:space-y-5">
 
           {/* ── Header ── */}
-          <div className="panel p-3 sm:p-5 md:p-6 space-y-3 sm:space-y-4">
-            <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-              <div>
-                <p className="eyebrow">Analytics</p>
-                <h1 className="page-title mt-1">Inspection Reports</h1>
-                <p className="page-subtitle mt-1">
-                  Monitor safety conditions and track equipment coverage within inspection periods.
-                </p>
+          <header className="panel min-w-0">
+            <div className="flex flex-col gap-4 p-4 sm:p-5 md:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-6 lg:py-5">
+              <div className="flex min-w-0 items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/logoyj.jpeg"
+                  alt=""
+                  className="h-10 w-10 shrink-0 rounded-lg border border-line bg-ink-950 object-contain p-1 sm:h-11 sm:w-11"
+                  draggable={false}
+                />
+                <div className="min-w-0">
+                  <h1 className="text-xl font-semibold tracking-tight text-ink-100 sm:text-2xl">Inspection Reports</h1>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-500">
+                    Safety results, corrective actions, and equipment coverage by period.
+                  </p>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {lastFetched && (
-                  <span className="text-[11px] text-ink-600 hidden md:block">
-                    Updated {lastFetched.toLocaleTimeString()}
-                  </span>
-                )}
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <ToolsMenu id="reports-tools-menu" sections={toolsMenuSections} />
                 <button
-                  onClick={handlePrintFiltered}
-                  disabled={printing || !hasPeriodFilter || filteredInspections.length === 0}
-                  className="btn btn-primary text-xs flex items-center gap-1.5 px-3 py-2"
-                  title="Print A4 inspection results for the selected period"
+                  type="button"
+                  onClick={() => { setLoading(true); setReloadTrigger((t) => t + 1); }}
+                  disabled={loading}
+                  className="btn btn-ghost min-h-[40px] gap-1.5 px-3 py-2 text-xs"
+                  title={lastFetched ? `Last updated ${lastFetched.toLocaleTimeString()}` : 'Refresh data'}
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <polyline points="6 9 6 2 18 2 18 9" />
-                    <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-                    <rect x="6" y="14" width="12" height="8" rx="1" />
-                  </svg>
-                  {printing ? 'Preparing…' : `Print Results (${filteredInspections.length})`}
-                </button>
-                <button
-                  onClick={() => { setLoading(true); setReloadTrigger((t) => t + 1); }} disabled={loading}
-                  className="btn btn-ghost text-xs flex items-center gap-1.5 px-3 py-2"
-                  title="Refresh data"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={loading ? 'animate-spin' : ''}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={loading ? 'animate-spin' : ''}>
                     <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
                     <path d="M21 3v5h-5" />
                     <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
@@ -1318,222 +1330,239 @@ export default function ReportsPage() {
                   </svg>
                   Refresh
                 </button>
+                <button
+                  type="button"
+                  onClick={handlePrintFiltered}
+                  disabled={printing || !hasPeriodFilter || filteredInspections.length === 0}
+                  className="btn btn-primary min-h-[40px] gap-1.5 px-4 py-2 text-xs"
+                  title="Print A4 inspection checklists for the selected period"
+                >
+                  <PrintIcon size={14} />
+                  {printing ? 'Preparing…' : `Print checklists (${filteredInspections.length})`}
+                </button>
               </div>
             </div>
+          </header>
 
-            {/* Filter row — row 1: search, entity, facility, type */}
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-end gap-2 sm:gap-3">
-              <div className="col-span-2 sm:col-span-1 sm:flex-1 sm:min-w-[140px]">
-                <label className="field-label">Search</label>
-                <input
-                  type="text" value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ID, inspector, type…"
-                  className="input text-xs"
-                />
-              </div>
+          {/* ── Filters ── */}
+          <section className="panel min-w-0 overflow-hidden" aria-label="Report filters">
+            <div className="space-y-3 p-4 sm:p-5">
+              <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-x-2.5 gap-y-3 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.4fr)_repeat(5,minmax(0,1fr))]">
+                <div className="order-1 col-span-2 min-w-0 xl:col-span-1">
+                  <label htmlFor="reports-search" className="field-label">Search</label>
+                  <div className="relative">
+                    <SearchIcon size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
+                    <input
+                      id="reports-search"
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ID, inspector, or type…"
+                      autoComplete="off"
+                      className="input min-w-0 w-full py-2 pl-9 pr-11 text-xs md:pr-9"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        title="Clear search"
+                        className="absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-100 md:h-8 md:w-8"
+                      >
+                        <XIcon size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
 
-              <div className="sm:flex-1 sm:min-w-[120px]">
-                <label className="field-label">Entity</label>
-                <select value={selectedEntity} onChange={(e) => { setSelectedEntity(e.target.value); setSelectedFacility('All'); }} className="input text-xs">
-                  {uniqueEntities.map(e => <option key={e} value={e}>{e === 'All' ? 'All Entities' : e}</option>)}
-                </select>
-              </div>
-
-              <div className="flex-1 min-w-[120px]">
-                <label className="field-label">Facility</label>
-                <select value={selectedFacility} onChange={(e) => setSelectedFacility(e.target.value)} className="input text-xs">
-                  {uniqueFacilities.map(f => <option key={f} value={f}>{f === 'All' ? 'All Facilities' : f}</option>)}
-                </select>
-              </div>
-
-              <div className="flex-1 min-w-[120px]">
-                <label className="field-label">Equipment Type</label>
-                <select value={selectedType} onChange={(e) => setSelectedType(e.target.value)} className="input text-xs">
-                  <option value="All">All Types</option>
-                  {EQUIPMENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </div>
-            </div>
-
-            {/* Filter row 2: period (month then week) */}
-            <div className="flex flex-wrap items-end gap-2 sm:gap-3">
-              <div>
-                <label className="field-label">Month</label>
-                <select value={selectedMonth} onChange={(e) => setSelectedMonth(e.target.value)} className="input text-xs w-full sm:w-40">
+                <FilterSelect
+                  id="reports-filter-month"
+                  label="Month"
+                  value={selectedMonth}
+                  onChange={setSelectedMonth}
+                  className="order-2 md:order-6"
+                >
                   <option value="">All Months</option>
                   {monthOptions.map((m) => (
                     <option key={m} value={m}>{formatMonthYear(m)}</option>
                   ))}
-                </select>
-              </div>
-              <div>
-                <label className="field-label">Week</label>
-                <select
-                  value={selectedWeek}
-                  onChange={(e) => setSelectedWeek(e.target.value)}
-                  disabled={!selectedMonth}
-                  className="input text-xs w-full sm:w-36"
+                </FilterSelect>
+
+                <FilterToggle
+                  expanded={showFilters}
+                  onToggle={() => setShowFilters((v) => !v)}
+                  controls="reports-mobile-filters"
+                  activeCount={
+                    (selectedEntity !== 'All' ? 1 : 0) +
+                    (selectedFacility !== 'All' ? 1 : 0) +
+                    (selectedType !== 'All' ? 1 : 0) +
+                    (selectedWeek ? 1 : 0)
+                  }
+                  className="order-3 self-end"
+                />
+
+                <div
+                  id="reports-mobile-filters"
+                  className={`order-4 col-span-2 grid-cols-2 gap-x-2.5 gap-y-3 md:contents ${showFilters ? 'grid' : 'hidden'}`}
                 >
-                  <option value="">All Weeks</option>
-                  {weekOptions.map((w) => (
-                    <option key={w} value={w}>{w}</option>
-                  ))}
-                </select>
+                  <FilterSelect
+                    id="reports-filter-entity"
+                    label="Entity"
+                    value={selectedEntity}
+                    onChange={(v) => { setSelectedEntity(v); setSelectedFacility('All'); }}
+                    className="md:order-2"
+                  >
+                    {uniqueEntities.map((e) => <option key={e} value={e}>{e === 'All' ? 'All Entities' : e}</option>)}
+                  </FilterSelect>
+
+                  <FilterSelect
+                    id="reports-filter-facility"
+                    label="Facility"
+                    value={selectedFacility}
+                    onChange={setSelectedFacility}
+                    className="md:order-3"
+                  >
+                    {uniqueFacilities.map((f) => <option key={f} value={f}>{f === 'All' ? 'All Facilities' : f}</option>)}
+                  </FilterSelect>
+
+                  <FilterSelect
+                    id="reports-filter-type"
+                    label="Equipment Type"
+                    value={selectedType}
+                    onChange={setSelectedType}
+                    className="md:order-4"
+                  >
+                    <option value="All">All Types</option>
+                    {EQUIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </FilterSelect>
+
+                  <FilterSelect
+                    id="reports-filter-week"
+                    label="Week"
+                    value={selectedWeek}
+                    onChange={setSelectedWeek}
+                    disabled={!selectedMonth}
+                    className="md:order-7"
+                  >
+                    <option value="">All Weeks</option>
+                    {weekOptions.map((w) => (
+                      <option key={w} value={w}>{w}</option>
+                    ))}
+                  </FilterSelect>
+                </div>
               </div>
-              <div className="flex gap-2 pb-0.5">
-                <button onClick={setThisMonth} className="btn btn-ghost text-xs px-3 py-2 whitespace-nowrap">
+
+              <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                <button type="button" onClick={setThisMonth} className="btn btn-ghost min-h-[34px] px-3 py-1.5 text-xs">
                   This Month
                 </button>
                 {(selectedMonth || selectedWeek) && (
-                  <button onClick={clearDates} className="btn btn-ghost text-xs px-3 py-2 text-rose-400 hover:text-rose-600">
-                    Clear
+                  <button type="button" onClick={clearDates} className="btn btn-ghost min-h-[34px] gap-1.5 px-3 py-1.5 text-xs">
+                    <XIcon size={12} /> Clear
                   </button>
                 )}
+                <span className="ml-auto text-[11px] tabular-nums text-ink-500" aria-live="polite">
+                  {periodText}
+                </span>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* ── KPI Cards ── */}
-          {hasPeriodFilter ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-2 sm:gap-4">
-              <KpiCard label="Total Inspections" value={totalInspections} sub="In selected filters" color="text-ink-100" />
-              <KpiCard label="Needs Attention"  value={openCount} sub="OPEN · needs action" color="text-rose-400" borderColor="border-rose-900/30" />
-              <KpiCard
-                label="Resolved (CAPA)"
-                value={resolvedCount}
-                sub="Corrective actions completed"
-                color="text-emerald-400"
-                borderColor="border-emerald-900/30"
-              />
-              <KpiCard
-                label="In Progress (CAPA)"
-                value={inProgressCount}
-                sub="Corrective actions ongoing"
-                color="text-amber-400"
-                borderColor="border-amber-900/30"
-              />
-              <KpiCard label="Safe"             value={safeCount}   sub="PASS results"    color="text-emerald-400" borderColor="border-emerald-900/30" />
-              <KpiCard
-                label="Not Inspected"
-                value={notInspectedCount}
-                sub={`of ${totalMasterlistCount} total equipment`}
-                color={notInspectedCount > 0 ? 'text-amber-400' : 'text-emerald-400'}
-                borderColor={notInspectedCount > 0 ? 'border-amber-900/30' : 'border-emerald-900/30'}
-              />
-              <PassRateRing rate={healthScore} addressed={resolvedCount + inProgressCount} />
-            </div>
+          {!hasPeriodFilter ? (
+            /* ── Period gate: one prompt covers metrics, coverage and results ── */
+            <section className="panel min-w-0 overflow-hidden" aria-label="Select a period">
+              <FilterRequired scope="report metrics, coverage, and results" />
+            </section>
           ) : (
-            <div className="panel">
-              <FilterRequired scope="report metrics" />
-            </div>
+            <>
+              {/* ── Metric ledger ── */}
+              <MetricLedger label="Report summary">
+                <MetricCell
+                  label="Total inspections"
+                  value={totalInspections}
+                  sub="In selected filters"
+                />
+                <MetricCell
+                  label="Needs attention"
+                  value={openCount}
+                  tone={openCount > 0 ? 'rose' : 'emerald'}
+                  sub="Open CAPA · needs action"
+                />
+                <MetricCell
+                  label="Resolved (CAPA)"
+                  value={resolvedCount}
+                  tone={resolvedCount > 0 ? 'emerald' : 'neutral'}
+                  sub="Corrective actions completed"
+                />
+                <MetricCell
+                  label="In progress (CAPA)"
+                  value={inProgressCount}
+                  tone={inProgressCount > 0 ? 'amber' : 'neutral'}
+                  sub="Corrective actions ongoing"
+                />
+                <MetricCell
+                  label="Safe"
+                  value={safeCount}
+                  tone={safeCount > 0 || totalInspections === 0 ? 'emerald' : 'neutral'}
+                  sub="PASS results"
+                />
+                <MetricCell
+                  label="Not inspected"
+                  value={notInspectedCount}
+                  tone={notInspectedCount > 0 ? 'amber' : 'emerald'}
+                  sub={`of ${totalMasterlistCount} total equipment`}
+                />
+                <ScoreCell rate={healthScore} addressed={resolvedCount + inProgressCount} />
+              </MetricLedger>
+
+              {/* ── Coverage breakdown ── */}
+              <TypeBreakdown
+                inspections={filteredInspections}
+                masterlist={filteredMasterlist}
+                periodText={periodText}
+              />
+
+              {/* ── Tabbed results ── */}
+              <section className="panel min-w-0 overflow-hidden" aria-label="Inspection results">
+                <div className="flex overflow-x-auto border-b border-line scrollbar-none" role="group" aria-label="Report view">
+                  {reportTabs.map((tab) => {
+                    const active = activeTab === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setActiveTab(tab.key)}
+                        aria-pressed={active}
+                        className={`-mb-px inline-flex min-h-[46px] flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-1.5 py-3 text-xs font-medium transition-colors sm:flex-none sm:gap-2 sm:px-4 ${
+                          active
+                            ? 'border-ink-100 text-ink-100'
+                            : 'border-transparent text-ink-500 hover:text-ink-200'
+                        }`}
+                      >
+                        <span className="sm:hidden">{tab.shortLabel}</span>
+                        <span className="hidden sm:inline">{tab.label}</span>
+                        <span className={`inline-flex min-w-[20px] items-center justify-center rounded-md border px-1 py-0.5 text-[11px] font-medium tabular-nums sm:min-w-[24px] sm:px-1.5 ${
+                          active ? `tone-${tab.tone}` : 'border-line bg-ink-850 text-ink-500'
+                        }`}>
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div key={activeTab} className="animate-rise">
+                  {activeTab === 'uninspected'
+                    ? renderUninspectedTable()
+                    : activeTab === 'unsafe'
+                      ? renderTable(unsafeSlice, 'unsafe', unsafePage, setUnsafePage)
+                      : activeTab === 'safe'
+                        ? renderTable(safeSlice, 'safe', safePage, setSafePage)
+                        : renderReport()}
+                </div>
+              </section>
+            </>
           )}
-
-          {/* ── Coverage Breakdown ── */}
-          <TypeBreakdown
-            inspections={filteredInspections}
-            masterlist={filteredMasterlist}
-            periodText={periodText}
-            hasPeriodFilter={hasPeriodFilter}
-          />
-
-          {/* ── Tabbed Table ── */}
-          <div className="panel overflow-hidden p-0">
-            {/* Tab bar */}
-            <div className="flex overflow-x-auto border-b border-line bg-ink-950/40 scrollbar-none">
-              <button
-                onClick={() => setActiveTab('uninspected')}
-                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap ${
-                  activeTab === 'uninspected' ? 'border-amber-500 text-amber-400' : 'border-transparent text-ink-500 hover:text-ink-300'
-                }`}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
-                Uninspected Equipment
-                <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${activeTab === 'uninspected' ? 'tone-amber' : 'bg-ink-800 text-ink-500'}`}>
-                  {hasPeriodFilter ? notInspectedCount : '–'}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('unsafe')}
-                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap ${
-                  activeTab === 'unsafe' ? 'border-rose-500 text-rose-400' : 'border-transparent text-ink-500 hover:text-ink-300'
-                }`}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                  <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-                </svg>
-                Unsafe Conditions
-                <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${activeTab === 'unsafe' ? 'tone-rose' : 'bg-ink-800 text-ink-500'}`}>
-                  {hasPeriodFilter ? unsafeCount : '–'}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('safe')}
-                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap ${
-                  activeTab === 'safe' ? 'border-emerald-500 text-emerald-400' : 'border-transparent text-ink-500 hover:text-ink-300'
-                }`}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                  <polyline points="9 12 11 14 15 10" />
-                </svg>
-                Safe Conditions
-                <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${activeTab === 'safe' ? 'tone-emerald' : 'bg-ink-800 text-ink-500'}`}>
-                  {hasPeriodFilter ? safeCount : '–'}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('report')}
-                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 py-3 sm:py-3.5 text-xs sm:text-sm font-medium transition-colors border-b-2 -mb-px whitespace-nowrap ${
-                  activeTab === 'report' ? 'border-sky-500 text-sky-400' : 'border-transparent text-ink-500 hover:text-ink-300'
-                }`}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <path d="M16 13H8" /><path d="M16 17H8" /><path d="M10 9H8" />
-                </svg>
-                Result Report
-                <span className={`text-xs px-2 py-0.5 rounded-full font-bold ${activeTab === 'report' ? 'tone-sky' : 'bg-ink-800 text-ink-500'}`}>
-                  {hasPeriodFilter ? totalInspections : '–'}
-                </span>
-              </button>
-            </div>
-
-            <div className={`px-3 sm:px-5 py-2.5 sm:py-3 text-[11px] sm:text-xs font-semibold uppercase tracking-wider border-b border-line bg-ink-700/10 ${
-              activeTab === 'uninspected'
-                ? 'text-amber-400'
-                : activeTab === 'unsafe'
-                  ? 'text-rose-400'
-                  : activeTab === 'safe'
-                    ? 'text-emerald-400'
-                    : 'text-sky-400'
-            }`}>
-              {activeTab === 'uninspected'
-                ? 'Masterlist equipment not yet inspected'
-                : activeTab === 'unsafe'
-                  ? 'Requires immediate follow-up'
-                  : activeTab === 'safe'
-                    ? 'Equipment in safe condition'
-                    : 'Professional inspection result report with photos'}
-            </div>
-
-            {!hasPeriodFilter ? (
-              <FilterRequired scope="inspection results" />
-            ) : activeTab === 'uninspected'
-              ? renderUninspectedTable()
-              : activeTab === 'unsafe'
-                ? renderTable(unsafeSlice, 'unsafe', unsafePage, setUnsafePage)
-                : activeTab === 'safe'
-                  ? renderTable(safeSlice,   'safe',   safePage,   setSafePage)
-                  : renderReport()}
-          </div>
         </div>
       </div>
 
@@ -1544,7 +1573,7 @@ export default function ReportsPage() {
       />
 
       {editingRecord && (
-        <div className="fixed inset-0 z-50 overflow-y-auto p-4 md:p-6 bg-ink-950/80 backdrop-blur-md flex justify-center items-start animate-fade">
+        <div className="fixed inset-0 z-50 overflow-y-auto p-4 md:p-6 bg-ink-950/80 backdrop-blur-md flex justify-center items-start animate-rise">
           <div className="relative w-full max-w-4xl bg-ink-900 border border-line rounded-2xl shadow-2xl shadow-black/40 p-6 my-auto sm:my-8">
             <div className="flex items-center justify-between border-b border-line pb-4 mb-6">
               <h2 className="text-lg font-semibold text-ink-100">

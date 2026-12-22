@@ -46,7 +46,7 @@ export default function DashboardShell({
       }`}
     >
       <Sidebar theme={theme} onToggleTheme={toggleTheme} />
-      <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pt-14 md:pt-0">
+      <main className="flex-1 flex flex-col min-w-0 overflow-y-auto pt-[calc(3.5rem+env(safe-area-inset-top))] pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pt-0 md:pb-0">
         {children}
       </main>
     </div>

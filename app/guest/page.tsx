@@ -9,7 +9,7 @@ import InspectionDetailModal, { InspectionRecord } from '@/app/components/inspec
 import InspectionChecklistModal from '@/app/components/inspection/InspectionChecklistModal';
 import ProtectedImage from '@/app/components/ui/ProtectedImage';
 import QRScannerModal from '@/app/components/ui/QRScannerModal';
-import { ChevronLeftIcon, ChevronRightIcon, SearchIcon, XIcon } from '@/app/components/ui/icons';
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LinkIcon, SearchIcon, XIcon } from '@/app/components/ui/icons';
 import type { ImprovementRecord } from '@/app/components/inspection/ImprovementModal';
 import { isRefillSkipped } from '@/app/lib/inspectionRefill';
 
@@ -148,6 +148,47 @@ function PicCell({ pic }: { pic?: PicPerson | null }) {
 
 const PAGE_SIZE = 13;
 
+// WAI-ARIA tab list keyboard support: arrows move between tabs and activate them,
+// Home/End jump to the first/last tab. Works for horizontal (desktop) and 2-col
+// grid (mobile) layouts by treating Up/Down as previous/next as well.
+function handleTabListKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+  const k = e.key;
+  if (k !== 'ArrowRight' && k !== 'ArrowLeft' && k !== 'ArrowUp' && k !== 'ArrowDown' && k !== 'Home' && k !== 'End') return;
+  const tabs = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const current = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  if (current < 0) return;
+  e.preventDefault();
+  const next =
+    k === 'Home' ? 0
+      : k === 'End' ? tabs.length - 1
+        : k === 'ArrowRight' || k === 'ArrowDown' ? (current + 1) % tabs.length
+          : (current - 1 + tabs.length) % tabs.length;
+  tabs[next].focus();
+  tabs[next].click();
+}
+
+// ─── CSV export helpers ──────────────────────────────────────────────────────
+
+function csvEscape(value: unknown): string {
+  const s = value == null ? '' : String(value);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function downloadCsv(filename: string, rows: unknown[][]): void {
+  // BOM keeps UTF-8 characters (names, remarks) intact when opened in Excel.
+  const csv = '\uFEFF' + rows.map((r) => r.map(csvEscape).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 // ─── Main Page ────────────────────────────────────────────────────────────────
 
 type TabKey = 'uninspected' | 'unsafe' | 'safe' | 'report';
@@ -266,10 +307,14 @@ function TypeBreakdown({
   inspections,
   masterlist,
   periodText,
+  activeType,
+  onSelectType,
 }: {
   inspections: InspectionRecord[];
   masterlist: EquipmentMaster[];
   periodText: string;
+  activeType?: string;
+  onSelectType?: (type: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState(true);
 
@@ -346,11 +391,21 @@ function TypeBreakdown({
             {rows.map((r) => {
               const inspW = r.totalEquip > 0 ? (r.inspectedCount / r.totalEquip) * 100 : 0;
               const passW = r.inspectedCount > 0 ? (r.passCount / r.inspectedCount) * 100 : 0;
+              const isActive = activeType === r.type;
 
               return (
-                <div key={r.type} className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-                    <span className="text-xs font-medium text-stone-900">{r.type}</span>
+                <button
+                  key={r.type}
+                  type="button"
+                  onClick={() => onSelectType?.(r.type)}
+                  aria-pressed={isActive}
+                  title={isActive ? `Clear the ${r.type} filter` : `Filter records to ${r.type}`}
+                  className={`-mx-2 block w-[calc(100%+1rem)] rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-900/20 ${
+                    isActive ? 'bg-stone-50 ring-1 ring-stone-200' : ''
+                  }`}
+                >
+                  <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <span className={`text-xs font-medium ${TYPE_TEXT_COLOR[r.type] ?? 'text-stone-900'}`}>{r.type}</span>
                     <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-stone-500">
                       <span>
                         <span className="font-medium text-stone-800">{r.inspectedCount}</span> / {r.totalEquip} inspected
@@ -364,19 +419,19 @@ function TypeBreakdown({
                         <span className="font-medium text-emerald-700">Complete</span>
                       )}
                     </span>
-                  </div>
+                  </span>
 
-                  <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
-                    <div
-                      className="absolute inset-y-0 left-0 rounded-full bg-stone-400 transition-all duration-700"
+                  <span className="relative mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+                    <span
+                      className="absolute inset-y-0 left-0 block rounded-full bg-stone-400 transition-all duration-700"
                       style={{ width: `${inspW}%`, maxWidth: '100%' }}
                     />
-                    <div
-                      className="absolute inset-y-0 left-0 rounded-full bg-emerald-600 transition-all duration-700"
+                    <span
+                      className="absolute inset-y-0 left-0 block rounded-full bg-emerald-600 transition-all duration-700"
                       style={{ width: `${(inspW * passW) / 100}%`, maxWidth: '100%' }}
                     />
-                  </div>
-                </div>
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -959,9 +1014,15 @@ function GuestReportsInner() {
     searchParams.get('coverage') === 'pic2' ? 'pic2' : 'breakdown'
   );
   const [reloadTrigger, setReloadTrigger] = useState(0);
+  const [copied, setCopied] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const recordsRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
 
   // ── Keep URL in sync with filters (external system update) ──
   useEffect(() => {
@@ -978,13 +1039,21 @@ function GuestReportsInner() {
     window.history.replaceState(null, '', qs ? `?${qs}` : window.location.pathname);
   }, [searchQuery, selectedEntity, selectedFacility, selectedType, selectedMonth, selectedWeek, activeTab, coverageTab]);
 
-  // ── "/" jumps to search (Esc inside the field clears it) ──
+  // ── "/" jumps to search (Esc clears it, inside the field or not) ──
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || !!target?.isContentEditable;
+
+      if (e.key === 'Escape' && searchQuery && !typing) {
+        if (viewingRecord || viewingChecklist || showQrScanner) return;
+        setSearchQuery('');
+        return;
+      }
+
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (typing) return;
       if (viewingRecord || viewingChecklist || showQrScanner) return;
       e.preventDefault();
       searchInputRef.current?.focus();
@@ -992,7 +1061,7 @@ function GuestReportsInner() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [viewingRecord, viewingChecklist, showQrScanner]);
+  }, [viewingRecord, viewingChecklist, showQrScanner, searchQuery]);
 
   // ── Derived filter options from masterlist ──
   const uniqueEntities = useMemo(() => ['All', ...Array.from(new Set(masterlist.map(e => e.entity).filter(Boolean) as string[])).sort()], [masterlist]);
@@ -1265,6 +1334,81 @@ function GuestReportsInner() {
     else setReportPage(1);
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     recordsRef.current?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  };
+
+  // Copy the current URL (filters + tab + coverage are all in the query string).
+  const copyLink = async () => {
+    const url = window.location.href;
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = url;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch { /* clipboard unavailable */ }
+      ta.remove();
+    }
+    setCopied(true);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1800);
+  };
+
+  // Export every filtered row of the active tab (not just the visible page).
+  const csvRowsForActiveTab =
+    activeTab === 'uninspected' ? uninspectedRows.length
+      : activeTab === 'safe' ? safeRows.length
+        : activeTab === 'unsafe' ? unsafeRows.length
+          : filteredInspections.length;
+
+  const exportActiveCsv = () => {
+    const stampParts = ['inspection', activeTab];
+    if (selectedMonth) stampParts.push(selectedMonth.replace('/', '-'));
+    if (selectedWeek) stampParts.push(selectedWeek.replace(/\s+/g, '').toLowerCase());
+    const filename = `${stampParts.join('-')}.csv`;
+
+    if (activeTab === 'uninspected') {
+      downloadCsv(filename, [
+        ['Equipment ID', 'Type', 'Entity', 'Facility', 'Area', 'Location', 'PIC 1', 'PIC 2'],
+        ...uninspectedRows.map((e) => [
+          e.no_id, e.type, e.entity ?? '', e.facility ?? '', e.area ?? '', e.location ?? '',
+          e.pic_1?.name ?? '', e.pic_2?.name ?? '',
+        ]),
+      ]);
+      return;
+    }
+
+    const rows =
+      activeTab === 'safe' ? safeRows
+        : activeTab === 'unsafe' ? unsafeRows
+          : filteredInspections;
+
+    downloadCsv(filename, [
+      ['Equipment ID', 'Type', 'Entity', 'Facility', 'Area', 'Location', 'Inspection Date', 'Week', 'Month/Year', 'PIC 1', 'PIC 2', 'Inspector', 'Result', 'CAPA Status', 'Remarks'],
+      ...rows.map((item) => {
+        const imp = improvementsMap.get(item.id);
+        return [
+          item.equipment_no_id,
+          item.equipment_type,
+          item.equipment?.entity ?? '',
+          item.equipment?.facility ?? '',
+          item.equipment?.area ?? '',
+          item.equipment?.location ?? '',
+          item.inspection_date,
+          item.week,
+          item.month_year,
+          item.equipment?.pic_1?.name ?? '',
+          item.equipment?.pic_2?.name ?? '',
+          item.inspector_name,
+          item.status === 'PASS' ? (isRefillSkipped(item) ? 'PASS (REFILL)' : 'PASS') : 'NEEDS ATTENTION',
+          imp ? imp.status.replace(/_/g, ' ') : '',
+          item.remarks ?? '',
+        ];
+      }),
+    ]);
   };
 
   // ─── Render ──────────────────────────────────────────────────────────────
@@ -1646,6 +1790,34 @@ function GuestReportsInner() {
                   </span>
                 )}
                 <button
+                  type="button"
+                  onClick={copyLink}
+                  aria-label={copied ? 'Link copied' : 'Copy link to this view'}
+                  className="btn btn-ghost min-h-[40px] items-center gap-1.5 px-2.5 py-2 text-xs sm:min-h-[36px] sm:px-3"
+                  title={copied ? 'Link copied to clipboard' : 'Copy a link to this exact view (filters, tab, coverage)'}
+                >
+                  {copied ? <CheckIcon size={14} className="text-emerald-600" /> : <LinkIcon size={14} />}
+                  <span className="hidden sm:inline">{copied ? 'Link copied' : 'Copy link'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exportActiveCsv}
+                  disabled={loading || !hasPeriodFilter || csvRowsForActiveTab === 0}
+                  aria-label="Export the active tab as CSV"
+                  className="btn btn-ghost min-h-[40px] items-center gap-1.5 px-2.5 py-2 text-xs sm:min-h-[36px] sm:px-3"
+                  title={
+                    !hasPeriodFilter
+                      ? 'Pick a period to export records'
+                      : `Export ${csvRowsForActiveTab} ${activeTab} row${csvRowsForActiveTab === 1 ? '' : 's'} as CSV`
+                  }
+                >
+                  <DownloadIcon size={14} />
+                  <span className="hidden sm:inline">Export CSV</span>
+                </button>
+                <span role="status" aria-live="polite" className="sr-only">
+                  {copied ? 'Link copied to clipboard' : ''}
+                </span>
+                <button
                   onClick={() => { setLoading(true); setReloadTrigger((t) => t + 1); }} disabled={loading}
                   className="btn btn-ghost min-h-[40px] items-center gap-1.5 px-3 py-2 text-xs sm:min-h-[36px]"
                   title="Refresh data"
@@ -1893,11 +2065,12 @@ function GuestReportsInner() {
 
           {/* ── Coverage & performance ── */}
           <div className="panel min-w-0 overflow-hidden p-0">
-            <div className="grid grid-cols-2 border-b border-stone-200 bg-white sm:flex sm:overflow-x-auto sm:scrollbar-none" role="tablist" aria-label="Coverage views">
+            <div className="grid grid-cols-2 border-b border-stone-200 bg-white sm:flex sm:overflow-x-auto sm:scrollbar-none" role="tablist" aria-label="Coverage views" onKeyDown={handleTabListKeyDown}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={coverageTab === 'breakdown'}
+                tabIndex={coverageTab === 'breakdown' ? 0 : -1}
                 onClick={() => setCoverageTab('breakdown')}
                 className={`-mb-px flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap border-b-2 border-r border-r-stone-200 last:border-r-0 px-3 py-3 text-xs font-medium transition-colors sm:w-auto sm:shrink-0 sm:justify-start sm:px-4 lg:px-5 lg:text-sm ${
                   coverageTab === 'breakdown'
@@ -1912,6 +2085,7 @@ function GuestReportsInner() {
                 type="button"
                 role="tab"
                 aria-selected={coverageTab === 'pic2'}
+                tabIndex={coverageTab === 'pic2' ? 0 : -1}
                 onClick={() => setCoverageTab('pic2')}
                 className={`-mb-px flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap border-b-2 border-r border-r-stone-200 last:border-r-0 px-3 py-3 text-xs font-medium transition-colors sm:w-auto sm:shrink-0 sm:justify-start sm:px-4 lg:px-5 lg:text-sm ${
                   coverageTab === 'pic2'
@@ -1933,6 +2107,8 @@ function GuestReportsInner() {
                 inspections={scopeInspections}
                 masterlist={filteredMasterlist}
                 periodText={periodText}
+                activeType={selectedType}
+                onSelectType={(t) => setSelectedType((prev) => (prev === t ? 'All' : t))}
               />
             ) : (
               <Pic2AreaKpi
@@ -1946,11 +2122,13 @@ function GuestReportsInner() {
 
           {/* ── Records ── */}
           <div ref={recordsRef} className="panel min-w-0 scroll-mt-4 overflow-hidden p-0">
-            <div className="grid grid-cols-2 gap-y-px border-b border-stone-200 bg-white max-sm:bg-stone-200 sm:flex sm:overflow-x-auto sm:scrollbar-none" role="tablist" aria-label="Inspection records">
+            <div className="grid grid-cols-2 gap-y-px border-b border-stone-200 bg-white max-sm:bg-stone-200 sm:flex sm:overflow-x-auto sm:scrollbar-none" role="tablist" aria-label="Inspection records" onKeyDown={handleTabListKeyDown}>
               <button
+                type="button"
                 onClick={() => setActiveTab('uninspected')}
                 role="tab"
                 aria-selected={activeTab === 'uninspected'}
+                tabIndex={activeTab === 'uninspected' ? 0 : -1}
                 className={`-mb-px flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap border-b-2 border-r border-r-stone-200 last:border-r-0 max-sm:bg-white px-2.5 py-3 text-xs font-medium transition-colors sm:w-auto sm:shrink-0 sm:justify-start sm:px-4 lg:px-5 lg:text-sm ${
                   activeTab === 'uninspected' ? 'border-b-amber-600 text-amber-700' : 'border-b-transparent text-amber-700 hover:text-amber-800'
                 }`}
@@ -1962,9 +2140,11 @@ function GuestReportsInner() {
               </button>
 
               <button
+                type="button"
                 onClick={() => setActiveTab('unsafe')}
                 role="tab"
                 aria-selected={activeTab === 'unsafe'}
+                tabIndex={activeTab === 'unsafe' ? 0 : -1}
                 className={`-mb-px flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap border-b-2 border-r border-r-stone-200 last:border-r-0 max-sm:bg-white px-2.5 py-3 text-xs font-medium transition-colors sm:w-auto sm:shrink-0 sm:justify-start sm:px-4 lg:px-5 lg:text-sm ${
                   activeTab === 'unsafe' ? 'border-b-rose-600 text-rose-700' : 'border-b-transparent text-rose-700 hover:text-rose-800'
                 }`}
@@ -1976,9 +2156,11 @@ function GuestReportsInner() {
               </button>
 
               <button
+                type="button"
                 onClick={() => setActiveTab('safe')}
                 role="tab"
                 aria-selected={activeTab === 'safe'}
+                tabIndex={activeTab === 'safe' ? 0 : -1}
                 className={`-mb-px flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap border-b-2 border-r border-r-stone-200 last:border-r-0 max-sm:bg-white px-2.5 py-3 text-xs font-medium transition-colors sm:w-auto sm:shrink-0 sm:justify-start sm:px-4 lg:px-5 lg:text-sm ${
                   activeTab === 'safe' ? 'border-b-emerald-600 text-emerald-700' : 'border-b-transparent text-emerald-700 hover:text-emerald-800'
                 }`}
@@ -1990,9 +2172,11 @@ function GuestReportsInner() {
               </button>
 
               <button
+                type="button"
                 onClick={() => setActiveTab('report')}
                 role="tab"
                 aria-selected={activeTab === 'report'}
+                tabIndex={activeTab === 'report' ? 0 : -1}
                 className={`-mb-px flex min-h-[44px] w-full items-center justify-center gap-2 whitespace-nowrap border-b-2 border-r border-r-stone-200 last:border-r-0 max-sm:bg-white px-2.5 py-3 text-xs font-medium transition-colors sm:w-auto sm:shrink-0 sm:justify-start sm:px-4 lg:px-5 lg:text-sm ${
                   activeTab === 'report' ? 'border-b-sky-600 text-sky-700' : 'border-b-transparent text-sky-700 hover:text-sky-800'
                 }`}

@@ -11,6 +11,8 @@ import { ConfirmModal, AlertModal, ConfirmState, AlertState } from '@/app/compon
 import ImageModal from '@/app/components/ui/ImageModal';
 import ProtectedImage from '@/app/components/ui/ProtectedImage';
 import { XIcon } from '@/app/components/ui/icons';
+import { ToolsMenu, type ToolsMenuSection } from '@/app/components/dashboard/ToolsMenu';
+import { FilterToggle } from '@/app/components/dashboard/Ledger';
 
 interface Pic {
     id: string;
@@ -42,10 +44,12 @@ export default function PICDashboard() {
     const [confirmModal, setConfirmModal] = useState<ConfirmState | null>(null);
     const [alertModal, setAlertModal] = useState<AlertState | null>(null);
     const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
+    const [exporting, setExporting] = useState(false);
 
     // Filter state
     const [filterEntity, setFilterEntity] = useState('');
     const [filterFacility, setFilterFacility] = useState('');
+    const [showFilters, setShowFilters] = useState(false);
 
     // UI State for Sheet
     const [isSheetOpen, setIsSheetOpen] = useState(false);
@@ -334,168 +338,253 @@ export default function PICDashboard() {
         }
     };
 
+    const filteredPics = pics.filter((p) =>
+        (!filterEntity || (p.entity && p.entity.toLowerCase().includes(filterEntity.toLowerCase()))) &&
+        (!filterFacility || (p.facility && p.facility.toLowerCase().includes(filterFacility.toLowerCase())))
+    );
+    const hasPicsFilter = filterEntity.trim().length > 0 || filterFacility.trim().length > 0;
+
+    const handleExport = async () => {
+        if (exporting || filteredPics.length === 0) return;
+        setExporting(true);
+        try {
+            const { exportPicDirectory } = await import('@/app/lib/opsExcel');
+            await exportPicDirectory({
+                rows: filteredPics.map((item) => ({
+                    name: item.name,
+                    phone: item.phone ?? '',
+                    entity: item.entity ?? '',
+                    facility: item.facility ?? '',
+                    has_profile: item.image_profile ? 'Yes' : 'No',
+                    has_contact_card: item.image_contact ? 'Yes' : 'No',
+                    has_signature: item.signature_url ? 'Yes' : 'No',
+                    created_at: item.created_at ?? '',
+                })),
+                filters: [
+                    { label: 'Entity', value: filterEntity.trim() || 'All Entities' },
+                    { label: 'Facility', value: filterFacility.trim() || 'All Facilities' },
+                ],
+                totalRecords: pics.length,
+            });
+        } catch (err) {
+            setAlertModal({
+                isOpen: true,
+                title: 'Export Error',
+                message: err instanceof Error ? err.message : 'Failed to generate the Excel export.',
+                type: 'error',
+            });
+        } finally {
+            setExporting(false);
+        }
+    };
+
+    const toolsMenuSections: ToolsMenuSection[] = [
+        {
+            title: 'Data',
+            items: [
+                {
+                    icon: 'export',
+                    label: exporting ? 'Exporting…' : `Export Excel${filterEntity.trim() || filterFacility.trim() ? ' (filtered)' : ''}`,
+                    hint: 'Download the filtered PIC & inspector directory with a summary sheet',
+                    disabled: exporting || loading || filteredPics.length === 0,
+                    onClick: () => { void handleExport(); },
+                },
+            ],
+        },
+    ];
+
     return (
-        <div className="min-h-screen bg-ink-950 text-ink-200 p-4 md:p-8">
-            <div className="mx-auto max-w-7xl">
-                <header className="panel mb-8 flex flex-col gap-5 p-6 md:flex-row md:items-center md:justify-between">
-                    <div className="flex items-center gap-4">
-                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-ember-600/15 text-ember-400 border border-ember-900/50">
-                            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13A4 4 0 0 1 16 11" />
-                            </svg>
+        <div className="staff-dashboard min-h-screen w-full bg-ink-950 p-3 text-ink-200 sm:p-4 md:p-6 lg:p-8">
+            <div className="mx-auto w-full max-w-[1600px] min-w-0 space-y-4 sm:space-y-5">
+                <header className="panel min-w-0">
+                    <div className="flex flex-col gap-4 p-4 sm:p-5 md:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-6 lg:py-5">
+                        <div className="flex min-w-0 items-center gap-3">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                                src="/logoyj.jpeg"
+                                alt=""
+                                className="h-10 w-10 shrink-0 rounded-lg border border-line bg-ink-950 object-contain p-1 sm:h-11 sm:w-11"
+                                draggable={false}
+                            />
+                            <div className="min-w-0">
+                                <h1 className="text-xl font-semibold tracking-tight text-ink-100 sm:text-2xl">
+                                    PIC &amp; Inspector Administration
+                                </h1>
+                                <p className="mt-0.5 text-xs leading-relaxed text-ink-500">
+                                    Manage PIC profiles, Inspector roles, assigned entity &amp; facility scopes.
+                                </p>
+                            </div>
                         </div>
-                        <div>
-                            <p className="eyebrow">Personnel & Roles</p>
-                            <h1 className="page-title mt-1">
-                                PIC & Inspector Administration
-                            </h1>
-                            <p className="page-subtitle mt-1">Manage PIC profiles, Inspector roles, assigned entity & facility scopes</p>
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            <ToolsMenu id="pics-tools-menu" sections={toolsMenuSections} />
+                            <Link href="/dashboard" className="btn btn-ghost min-h-[40px] justify-center gap-1.5 px-3 py-2 text-xs">
+                                Back to Equipment
+                            </Link>
+                            <button
+                                onClick={openCreateSheet}
+                                className="btn btn-primary min-h-[40px] justify-center gap-1.5 px-4 py-2 text-xs"
+                            >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                                Add PIC
+                            </button>
                         </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2.5">
-                        <Link href="/dashboard" className="btn btn-ghost">
-                            Back to Equipment
-                        </Link>
-                        <button
-                            onClick={openCreateSheet}
-                            className="btn btn-primary"
-                        >
-                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v14M5 12h14" /></svg>
-                            Add PIC
-                        </button>
                     </div>
                 </header>
 
                 {loading ? (
-                    <div className="flex flex-col items-center justify-center gap-4 py-20 text-ink-500">
-                        <div className="h-8 w-8 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500"></div>
+                    <div className="panel flex flex-col items-center justify-center gap-3 py-20 text-ink-500">
+                        <div className="h-7 w-7 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500"></div>
                         <p className="text-sm">Loading PICs…</p>
                     </div>
                 ) : (
                     <>
                         {/* Filter Bar */}
-                        <div className="panel mb-5 p-4">
-                            <div className="flex flex-col gap-3 md:flex-row md:items-end">
-                                <div className="flex-1">
-                                    <label className="field-label">Filter by Entity</label>
-                                    <input
-                                        type="text"
-                                        value={filterEntity}
-                                        onChange={(e) => setFilterEntity(e.target.value)}
-                                        list="filter-entities-list"
-                                        placeholder="All Entities"
-                                        className="input text-xs"
+                        <section className="panel min-w-0 overflow-hidden" aria-label="PIC filters">
+                            <div className="space-y-3 p-4 sm:p-5">
+                                <div className="grid grid-cols-2 gap-x-2.5 gap-y-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-end">
+                                    <FilterToggle
+                                        expanded={showFilters}
+                                        onToggle={() => setShowFilters((v) => !v)}
+                                        controls="pics-mobile-filters"
+                                        activeCount={(filterEntity.trim() ? 1 : 0) + (filterFacility.trim() ? 1 : 0)}
+                                        className="order-1 col-span-2"
                                     />
-                                    <datalist id="filter-entities-list">
-                                        {uniqueEntities.map(e => <option key={e} value={e} />)}
-                                    </datalist>
-                                </div>
-                                <div className="flex-1">
-                                    <label className="field-label">Filter by Facility</label>
-                                    <input
-                                        type="text"
-                                        value={filterFacility}
-                                        onChange={(e) => setFilterFacility(e.target.value)}
-                                        list="filter-facilities-list"
-                                        placeholder="All Facilities"
-                                        className="input text-xs"
-                                    />
-                                    <datalist id="filter-facilities-list">
-                                        {uniqueFacilities.map(f => <option key={f} value={f} />)}
-                                    </datalist>
-                                </div>
-                                <div className="flex gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => { setFilterEntity(''); setFilterFacility(''); }}
-                                        className="btn btn-ghost text-xs"
+                                    <div
+                                        id="pics-mobile-filters"
+                                        className={`order-2 col-span-2 grid-cols-2 gap-x-2.5 gap-y-3 md:contents ${showFilters ? 'grid' : 'hidden'}`}
                                     >
-                                        Clear
-                                    </button>
+                                        <div className="min-w-0">
+                                            <label htmlFor="pics-filter-entity" className="field-label">Filter by Entity</label>
+                                            <input
+                                                id="pics-filter-entity"
+                                                type="text"
+                                                value={filterEntity}
+                                                onChange={(e) => setFilterEntity(e.target.value)}
+                                                list="filter-entities-list"
+                                                placeholder="All Entities"
+                                                className="input min-w-0 w-full py-2 text-xs"
+                                            />
+                                            <datalist id="filter-entities-list">
+                                                {uniqueEntities.map(e => <option key={e} value={e} />)}
+                                            </datalist>
+                                        </div>
+                                        <div className="min-w-0">
+                                            <label htmlFor="pics-filter-facility" className="field-label">Filter by Facility</label>
+                                            <input
+                                                id="pics-filter-facility"
+                                                type="text"
+                                                value={filterFacility}
+                                                onChange={(e) => setFilterFacility(e.target.value)}
+                                                list="filter-facilities-list"
+                                                placeholder="All Facilities"
+                                                className="input min-w-0 w-full py-2 text-xs"
+                                            />
+                                            <datalist id="filter-facilities-list">
+                                                {uniqueFacilities.map(f => <option key={f} value={f} />)}
+                                            </datalist>
+                                        </div>
+                                    </div>
+                                    <div className="order-3 col-span-2 md:order-none md:col-span-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => { setFilterEntity(''); setFilterFacility(''); }}
+                                            className={`btn btn-ghost min-h-[44px] w-full justify-center px-3 py-2 text-xs md:min-h-[38px] md:w-auto ${hasPicsFilter ? 'inline-flex' : 'hidden md:inline-flex'}`}
+                                        >
+                                            Clear
+                                        </button>
+                                    </div>
                                 </div>
+                                <p className="text-xs text-ink-500">
+                                    Showing <span className="font-medium tabular-nums text-ink-200">{filteredPics.length}</span> of <span className="font-medium tabular-nums text-ink-200">{pics.length}</span> PICs
+                                </p>
                             </div>
-                            <p className="mt-2 text-[10px] text-ink-500">
-                                Showing {pics.filter(p =>
-                                    (!filterEntity || (p.entity && p.entity.toLowerCase().includes(filterEntity.toLowerCase()))) &&
-                                    (!filterFacility || (p.facility && p.facility.toLowerCase().includes(filterFacility.toLowerCase())))
-                                ).length} of {pics.length} PICs
-                            </p>
-                        </div>
+                        </section>
 
-                        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
-                            {pics
-                                .filter((item) =>
-                                    (!filterEntity || (item.entity && item.entity.toLowerCase().includes(filterEntity.toLowerCase()))) &&
-                                    (!filterFacility || (item.facility && item.facility.toLowerCase().includes(filterFacility.toLowerCase())))
-                                )
-                                .map((item) => (
-                            <div key={item.id} className="panel flex flex-col items-center p-6 text-center transition-colors duration-200 hover:border-line-strong justify-between">
-                                <div className="flex flex-col items-center w-full">
-                                    <div className="relative mb-3">
-                                        {item.image_profile ? (
-                                            <ProtectedImage
-                                                src={item.image_profile}
-                                                alt={item.name}
-                                                onPreview={() => setPreviewImage({ url: item.image_profile!, title: `${item.name} - Profile Image` })}
-                                                className="h-24 w-24 rounded-full border-2 border-line object-cover"
-                                            />
-                                        ) : (
-                                            <div className="flex h-24 w-24 items-center justify-center rounded-full border-2 border-line bg-ink-800 text-2xl font-bold text-ink-500">
-                                                {item.name.charAt(0).toUpperCase()}
-                                            </div>
-                                        )}
-                                    </div>
-
-                                    <h3 className="text-lg font-semibold text-ink-100">{item.name}</h3>
-                                    <p className="text-xs text-ink-400 mt-0.5">{item.phone || 'No phone number'}</p>
-
-                                    {/* Entity & Facility Scope Badges */}
-                                    <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 w-full">
-                                        {item.entity ? (
-<span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full border tone-ember">
-                            {item.entity}
-                                        </span>
-                                        ) : (
-                                            <span className="text-[10px] text-ink-600 italic">All Entities</span>
-                                        )}
-                                        {item.facility ? (
-<span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full border tone-sky">
-                            {item.facility}
-                                        </span>
-                                        ) : (
-                                            <span className="text-[10px] text-ink-600 italic">All Facilities</span>
-                                        )}
-                                    </div>
-
-                                    {/* Signature preview */}
-                                    {item.signature_url && (
-                                        <div className="mt-3 h-10 w-28 bg-white/5 border border-line rounded-lg p-1 flex items-center justify-center">
-                                            <ProtectedImage
-                                                src={item.signature_url}
-                                                alt="Signature"
-                                                onPreview={() => setPreviewImage({ url: item.signature_url!, title: `${item.name} - Digital Signature` })}
-                                                className="h-full object-contain"
-                                            />
+                        {filteredPics.length === 0 ? (
+                            <div className="panel flex flex-col items-center justify-center gap-2 p-10 text-center">
+                                <p className="text-sm font-medium text-ink-200">
+                                    {pics.length === 0 ? 'No PICs yet' : 'No PICs match these filters'}
+                                </p>
+                                <p className="text-xs text-ink-500">
+                                    {pics.length === 0 ? 'Add a PIC to build the directory.' : 'Try clearing the entity or facility filter.'}
+                                </p>
+                            </div>
+                        ) : (
+                        <div className="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 md:gap-5 lg:grid-cols-4">
+                            {filteredPics.map((item) => (
+                            <div key={item.id} className="panel flex min-w-0 flex-col p-4 transition-colors duration-200 hover:border-line-strong justify-between sm:p-5 md:items-center md:p-6 md:text-center">
+                                <div className="flex w-full min-w-0 flex-col items-center">
+                                    <div className="flex w-full min-w-0 items-center gap-3.5 md:flex-col md:gap-0">
+                                        <div className="relative shrink-0 md:mb-3">
+                                            {item.image_profile ? (
+                                                <ProtectedImage
+                                                    src={item.image_profile}
+                                                    alt={item.name}
+                                                    onPreview={() => setPreviewImage({ url: item.image_profile!, title: `${item.name} - Profile Image` })}
+                                                    className="h-16 w-16 rounded-full border-2 border-line object-cover md:h-24 md:w-24"
+                                                />
+                                            ) : (
+                                                <div className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-line bg-ink-800 text-xl font-bold text-ink-500 md:h-24 md:w-24 md:text-2xl">
+                                                    {item.name.charAt(0).toUpperCase()}
+                                                </div>
+                                            )}
                                         </div>
-                                    )}
 
-                                    {/* Contact Card preview */}
-                                    {item.image_contact && (
-                                        <div className="mt-3 h-12 w-32 bg-white/5 border border-line rounded-lg p-1 flex items-center justify-center">
-                                            <ProtectedImage
-                                                src={item.image_contact}
-                                                alt="Contact Card"
-                                                onPreview={() => setPreviewImage({ url: item.image_contact!, title: `${item.name} - Contact Card` })}
-                                                className="h-full object-contain"
-                                            />
+                                        <div className="min-w-0 flex-1 text-left md:flex-none md:text-center">
+                                            <h3 className="truncate text-base font-semibold text-ink-100 md:text-lg">{item.name}</h3>
+                                            <p className="mt-0.5 truncate text-xs text-ink-400">{item.phone || 'No phone number'}</p>
+
+                                            {/* Entity & Facility Scope Badges */}
+                                            <div className="mt-2 flex flex-wrap items-center gap-1.5 w-full md:mt-3 md:justify-center">
+                                                {item.entity ? (
+                                                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border tone-ember">
+                                                        {item.entity}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[11px] text-ink-500 italic">All Entities</span>
+                                                )}
+                                                {item.facility ? (
+                                                    <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border tone-sky">
+                                                        {item.facility}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[11px] text-ink-500 italic">All Facilities</span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {/* Signature & Contact Card previews */}
+                                    {(item.signature_url || item.image_contact) && (
+                                        <div className="mt-3 flex w-full flex-wrap items-center gap-2 md:justify-center">
+                                            {item.signature_url && (
+                                                <div className="flex h-11 w-28 items-center justify-center rounded-lg border border-line bg-white/5 p-1">
+                                                    <ProtectedImage
+                                                        src={item.signature_url}
+                                                        alt="Signature"
+                                                        onPreview={() => setPreviewImage({ url: item.signature_url!, title: `${item.name} - Digital Signature` })}
+                                                        className="h-full w-full object-contain"
+                                                    />
+                                                </div>
+                                            )}
+                                            {item.image_contact && (
+                                                <div className="flex h-12 w-32 items-center justify-center rounded-lg border border-line bg-white/5 p-1">
+                                                    <ProtectedImage
+                                                        src={item.image_contact}
+                                                        alt="Contact Card"
+                                                        onPreview={() => setPreviewImage({ url: item.image_contact!, title: `${item.name} - Contact Card` })}
+                                                        className="h-full w-full object-contain"
+                                                    />
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
 
-                                <div className="mt-6 flex flex-col gap-2 w-full pt-4 border-t border-line">
+                                <div className="mt-4 flex w-full flex-col gap-2 border-t border-line pt-4 md:mt-6">
                                     <button
                                         onClick={() => openAccountModal(item)}
-                                        className="btn btn-soft text-xs w-full justify-center text-ember-500 hover:text-ember-600"
+                                        className="btn btn-soft w-full justify-center gap-1.5 text-xs text-ember-500 hover:text-ember-600"
                                     >
                                         Create User Account
                                     </button>
@@ -508,7 +597,7 @@ export default function PICDashboard() {
                                         </button>
                                         <button
                                             onClick={() => handleDelete(item.id)}
-                                            className="btn btn-danger-soft text-xs px-3"
+                                            className="btn btn-danger-soft text-xs px-4"
                                             title="Delete PIC"
                                         >
                                             Delete
@@ -518,6 +607,7 @@ export default function PICDashboard() {
                             </div>
                         ))}
                         </div>
+                        )}
                     </>
                 )}
             </div>
@@ -526,7 +616,7 @@ export default function PICDashboard() {
             {isSheetOpen && (
                 <>
                     <div className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" onClick={closeSheet} />
-                    <div className="fixed inset-y-0 right-0 z-50 w-full max-w-md bg-ink-900 border-l border-line p-6 overflow-y-auto flex flex-col justify-between">
+                    <div className="fixed inset-y-0 right-0 z-50 w-full max-w-md bg-ink-900 border-l border-line p-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] overflow-y-auto flex flex-col justify-between sm:p-6">
                         <div>
                             <div className="flex items-center justify-between border-b border-line pb-4 mb-6">
                                 <h2 className="text-lg font-bold text-ink-100">
@@ -660,7 +750,7 @@ export default function PICDashboard() {
             {/* Create User Account Modal with Role, Entity & Facility */}
             {isAccountModalOpen && selectedPicForAccount && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade">
-                    <div className="relative w-full max-w-sm bg-ink-900 border border-line rounded-2xl shadow-2xl p-6">
+                    <div className="relative w-full max-w-sm max-h-[90dvh] overflow-y-auto bg-ink-900 border border-line rounded-2xl shadow-2xl p-4 sm:p-6">
                         <h2 className="text-xl font-semibold text-ink-100">Create User Account</h2>
                         <p className="text-xs text-ink-400 mt-1 mb-4">
                             For <strong className="text-ink-200">{selectedPicForAccount.name}</strong>

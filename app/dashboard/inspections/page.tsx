@@ -15,7 +15,26 @@ import InspectionDetailModal, { InspectionRecord } from '@/app/components/inspec
 import type { ImprovementRecord } from '@/app/components/inspection/ImprovementModal';
 import { ConfirmModal, AlertModal, ConfirmState, AlertState } from '@/app/components/ui/CustomModal';
 import ProtectedImage from '@/app/components/ui/ProtectedImage';
-import { PencilIcon, XIcon } from '@/app/components/ui/icons';
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  ClockIcon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  XIcon,
+} from '@/app/components/ui/icons';
+import { ToolsMenu, type ToolsMenuSection } from '@/app/components/dashboard/ToolsMenu';
+import {
+  FilterRequired,
+  FilterSelect,
+  FilterToggle,
+  MetricCell,
+  MetricLedger,
+  Pagination,
+  ScoreCell,
+} from '@/app/components/dashboard/Ledger';
+import { printEquipmentChecklists, printEquipmentTags } from '@/app/lib/equipmentPrint';
 
 interface PicPerson {
   id?: string;
@@ -45,7 +64,7 @@ function getTypeBadgeColor(type: string): string {
     case 'Fire Hydrant': return 'tone-sky';
     case 'Fire Extinguisher': return 'tone-orange';
     case 'Emergency Lamp': return 'tone-amber';
-    default: return 'bg-white/[0.04] text-ink-300 border-line';
+    default: return 'border-line bg-ink-850 text-ink-300';
   }
 }
 
@@ -57,81 +76,21 @@ function formatMonthYear(monthYear: string): string {
   return `${new Date(Date.UTC(year, monthNum - 1)).toLocaleString('en-US', { month: 'long' })} ${year}`;
 }
 
-function FilterRequired({ scope = 'data' }: { scope?: string }) {
-  return (
-    <div className="py-10 flex flex-col items-center justify-center text-center gap-2">
-      <span className="inline-flex h-10 w-10 items-center justify-center rounded-full tone-sky">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-        </svg>
-      </span>
-      <p className="text-sm text-ink-300 font-medium">Select a filter to view {scope}</p>
-      <p className="text-xs text-ink-500 max-w-md">
-        Choose a <strong className="text-ink-300">Month</strong> (and optionally <strong className="text-ink-300">Week</strong>) above to see inspection logs for that period.
-      </p>
-    </div>
-  );
-}
-
-function KpiCard({
-  label, value, sub, color = 'text-ink-100', borderColor = '',
-}: {
-  label: string; value: string | number; sub?: string;
-  color?: string; borderColor?: string;
-}) {
-  return (
-    <div className={`stat-card ${borderColor}`}>
-      <p className="stat-label">{label}</p>
-      <p className={`stat-value ${color}`}>{value}</p>
-      {sub && <p className="stat-sub">{sub}</p>}
-    </div>
-  );
-}
-
-function PassRateRing({ rate, addressed = 0 }: { rate: number; addressed?: number }) {
-  const r = 36;
-  const circ = 2 * Math.PI * r;
-  const dash = (rate / 100) * circ;
-  const color = rate >= 80 ? '#34d399' : rate >= 50 ? '#fbbf24' : '#f87171';
-  return (
-    <div className="panel p-5 flex flex-col items-center justify-center gap-2">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-500">Health Score</span>
-      <div className="relative flex items-center justify-center">
-        <svg width="96" height="96" viewBox="0 0 96 96">
-          <circle cx="48" cy="48" r={r} fill="none" stroke="var(--color-ink-700)" strokeWidth="8" />
-          <circle
-            cx="48" cy="48" r={r}
-            fill="none" stroke={color} strokeWidth="8"
-            strokeDasharray={`${dash} ${circ}`}
-            strokeLinecap="round"
-            transform="rotate(-90 48 48)"
-            style={{ transition: 'stroke-dasharray 0.8s cubic-bezier(.4,0,.2,1)' }}
-          />
-        </svg>
-        <span className="absolute text-xl font-bold" style={{ color }}>{rate}%</span>
-      </div>
-      <span className="text-xs text-ink-500">
-        {addressed > 0 ? `${addressed} resolved or in progress via CAPA` : 'Pass rate + CAPA'}
-      </span>
-    </div>
-  );
-}
-
 // PIC cell: profile image icon + name (falls back to initial avatar)
 function PicCell({ pic, accent }: { pic?: PicPerson | null; accent: string }) {
   if (!pic?.name) {
     return <span className="text-[11px] italic text-ink-600">—</span>;
   }
   return (
-    <div className="flex items-center gap-2 min-w-0" title={pic.name}>
+    <div className="flex min-w-0 items-center gap-2" title={pic.name}>
       {pic.image_profile ? (
         <ProtectedImage
           src={pic.image_profile}
           alt=""
-          className="h-6 w-6 flex-shrink-0 rounded-full object-cover"
+          className="h-6 w-6 flex-shrink-0 rounded-full border border-line object-cover"
         />
       ) : (
-        <span className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border ${accent} text-[10px] font-bold`}>
+        <span className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border border-line bg-ink-850 text-[10px] font-semibold ${accent}`}>
           {pic.name[0].toUpperCase()}
         </span>
       )}
@@ -141,51 +100,6 @@ function PicCell({ pic, accent }: { pic?: PicPerson | null; accent: string }) {
 }
 
 const PAGE_SIZE = 13;
-
-function Pagination({
-  total, page, pageSize, onChange,
-}: {
-  total: number; page: number; pageSize: number; onChange: (p: number) => void;
-}) {
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  if (totalPages <= 1) return null;
-
-  const pages: (number | '…')[] = [];
-  const win = 2;
-  const lo = Math.max(1, page - win);
-  const hi = Math.min(totalPages, page + win);
-  if (lo > 1) { pages.push(1); if (lo > 2) pages.push('…'); }
-  for (let i = lo; i <= hi; i++) pages.push(i);
-  if (hi < totalPages) { if (hi < totalPages - 1) pages.push('…'); pages.push(totalPages); }
-
-  return (
-    <div className="flex flex-col items-center justify-between gap-3 px-4 py-3 border-t border-line bg-ink-950/40 sm:flex-row">
-      <span className="text-xs text-ink-500">
-        {total === 0 ? '0 results' : `${(page - 1) * pageSize + 1}–${Math.min(page * pageSize, total)} of ${total}`}
-      </span>
-      <div className="flex flex-wrap items-center justify-center gap-1">
-        <button onClick={() => onChange(page - 1)} disabled={page <= 1}
-          className="px-2.5 py-1.5 rounded-lg text-xs text-ink-400 hover:bg-ink-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
-          ‹ Prev
-        </button>
-        {pages.map((p, idx) =>
-          p === '…' ? (
-            <span key={`e${idx}`} className="px-1.5 text-ink-600 text-xs">…</span>
-          ) : (
-            <button key={p} onClick={() => onChange(p as number)}
-              className={`w-7 h-7 rounded-lg text-xs font-medium transition-colors ${p === page ? 'bg-ember-600 text-white' : 'text-ink-400 hover:bg-ink-800'}`}>
-              {p}
-            </button>
-          )
-        )}
-        <button onClick={() => onChange(page + 1)} disabled={page >= totalPages}
-          className="px-2.5 py-1.5 rounded-lg text-xs text-ink-400 hover:bg-ink-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
-          Next ›
-        </button>
-      </div>
-    </div>
-  );
-}
 
 export default function InspectionsPage() {
   const router = useRouter();
@@ -200,6 +114,7 @@ export default function InspectionsPage() {
   const [selectedFacility, setSelectedFacility] = useState('All');
   const [selectedMonth, setSelectedMonth] = useState(''); // "MM/YYYY" from inspection data
   const [selectedWeek,  setSelectedWeek]  = useState(''); // "Week N" from inspection data
+  const [showFilters, setShowFilters] = useState(false);
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingRecord, setEditingRecord] = useState<InspectionRecord | null>(null);
@@ -280,6 +195,8 @@ export default function InspectionsPage() {
 
   const [confirmModal, setConfirmModal] = useState<ConfirmState | null>(null);
   const [alertModal, setAlertModal] = useState<AlertState | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [printing, setPrinting] = useState(false);
 
   const handleDelete = async (id: string, noId: string) => {
     // ★ Only admins may delete inspection logs. Staff/inspector deletes previously
@@ -481,485 +398,661 @@ export default function InspectionsPage() {
     setUninspPage(1);
   }
 
+  // ── Tools: Excel export + print checklists / ID tags ──
+  const equipmentById = useMemo(
+    () => new Map(masterlist.map((e) => [e.id, e])),
+    [masterlist]
+  );
+
+  const exportRows = useMemo(() => filteredInspections.map((item) => {
+    const eq = equipmentById.get(item.equipment_id);
+    const imp = improvementsMap.get(item.id);
+    const isPass = item.status === 'PASS';
+    return {
+      no_id: item.equipment_no_id,
+      type: item.equipment_type,
+      entity: item.equipment?.entity ?? eq?.entity ?? '',
+      facility: item.equipment?.facility ?? eq?.facility ?? '',
+      area: eq?.area ?? item.equipment?.area ?? '',
+      location: eq?.location ?? item.equipment?.location ?? '',
+      inspection_date: item.inspection_date,
+      week: item.week,
+      month_year: item.month_year,
+      inspector_name: item.inspector_name,
+      result: isPass ? (isRefillSkipped(item) ? 'PASS · REFILL' : 'PASS') : 'NEEDS ATTENTION',
+      capa_status: imp?.status ?? '',
+      remarks: item.remarks ?? '',
+      action_taken: imp?.action_taken ?? item.action_taken ?? '',
+    };
+  }), [filteredInspections, equipmentById, improvementsMap]);
+
+  const uninspectedExportRows = useMemo(() => uninspectedRows.map((e) => ({
+    no_id: e.no_id,
+    type: e.type,
+    entity: e.entity ?? '',
+    facility: e.facility ?? '',
+    area: e.area ?? '',
+    location: e.location ?? '',
+    pic_1: e.pic_1?.name ?? '',
+    pic_2: e.pic_2?.name ?? '',
+  })), [uninspectedRows]);
+
+  const periodLabel = selectedMonth
+    ? `${formatMonthYear(selectedMonth)}${selectedWeek ? ` · ${selectedWeek}` : ' · All Weeks'}`
+    : 'All Months';
+
+  const filterLabels = useMemo(() => {
+    const list: { label: string; value: string }[] = [];
+    if (searchQuery.trim()) list.push({ label: 'Search', value: searchQuery.trim() });
+    list.push({ label: 'Entity', value: selectedEntity === 'All' ? 'All Entities' : selectedEntity });
+    list.push({ label: 'Facility', value: selectedFacility === 'All' ? 'All Facilities' : selectedFacility });
+    list.push({ label: 'Type', value: selectedType === 'All' ? 'All Types' : selectedType });
+    if (selectedStatus !== 'All') list.push({ label: 'Status', value: selectedStatus === 'PASS' ? 'PASS' : 'Needs Attention' });
+    list.push({ label: 'Period', value: periodLabel });
+    return list;
+  }, [searchQuery, selectedEntity, selectedFacility, selectedType, selectedStatus, periodLabel]);
+
+  const handleExport = async () => {
+    if (exporting) return;
+    if (filteredInspections.length === 0 && uninspectedRows.length === 0) return;
+    setExporting(true);
+    try {
+      const { exportInspectionLogs } = await import('@/app/lib/opsExcel');
+      await exportInspectionLogs({
+        rows: exportRows,
+        uninspected: uninspectedExportRows,
+        filters: filterLabels,
+        totalRecords: inspections.length,
+        totalMasterlist: filteredMasterlist.length,
+      });
+    } catch (err) {
+      setAlertModal({
+        isOpen: true,
+        title: 'Export Error',
+        message: err instanceof Error ? err.message : 'Failed to generate the Excel export.',
+        type: 'error',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const handlePrintResults = async () => {
+    if (printing || filteredInspections.length === 0) return;
+    setPrinting(true);
+    try {
+      const { printInspectionRecords } = await import('@/app/lib/inspectionPrinting');
+      await printInspectionRecords(supabase, inspections, filteredInspections, equipmentById);
+    } catch (err) {
+      setAlertModal({
+        isOpen: true,
+        title: 'Print Error',
+        message: err instanceof Error ? err.message : 'Failed to load inspection result templates.',
+        type: 'error',
+      });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handlePrintUninspectedChecklists = async () => {
+    if (printing || uninspectedRows.length === 0) return;
+    setPrinting(true);
+    try {
+      await printEquipmentChecklists(uninspectedRows);
+    } catch (err) {
+      setAlertModal({
+        isOpen: true,
+        title: 'Print Error',
+        message: err instanceof Error ? err.message : 'Failed to load checklist templates.',
+        type: 'error',
+      });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const handlePrintUninspectedTags = async () => {
+    if (printing || uninspectedRows.length === 0) return;
+    setPrinting(true);
+    try {
+      await printEquipmentTags(uninspectedRows);
+    } catch (err) {
+      setAlertModal({
+        isOpen: true,
+        title: 'Print Error',
+        message: err instanceof Error ? err.message : 'Failed to load ID tag templates.',
+        type: 'error',
+      });
+    } finally {
+      setPrinting(false);
+    }
+  };
+
+  const toolsMenuSections: ToolsMenuSection[] = [
+    {
+      title: 'Data',
+      items: [
+        {
+          icon: 'export',
+          label: exporting ? 'Exporting…' : `Export Excel${hasPeriodFilter ? ' (filtered)' : ''}`,
+          hint: 'Download inspection logs, uninspected equipment and a summary sheet',
+          disabled: exporting || !hasPeriodFilter || (filteredInspections.length === 0 && uninspectedRows.length === 0),
+          onClick: () => { void handleExport(); },
+        },
+      ],
+    },
+    {
+      title: 'Print',
+      items: [
+        {
+          icon: 'checklist',
+          label: 'Inspection results',
+          hint: 'Print filled checklists for the filtered inspection results',
+          disabled: printing || !hasPeriodFilter || filteredInspections.length === 0,
+          onClick: () => { void handlePrintResults(); },
+        },
+        {
+          icon: 'checklist',
+          label: 'Blank checklists (uninspected)',
+          hint: 'Print blank inspection checklists for uninspected equipment',
+          disabled: printing || !hasPeriodFilter || uninspectedRows.length === 0,
+          onClick: () => { void handlePrintUninspectedChecklists(); },
+        },
+        {
+          icon: 'tag',
+          label: 'Uninspected ID tags',
+          hint: 'Print ID tags for uninspected equipment',
+          disabled: printing || !hasPeriodFilter || uninspectedRows.length === 0,
+          onClick: () => { void handlePrintUninspectedTags(); },
+        },
+      ],
+    },
+  ];
+
+  const inspectionTabs: { key: 'logs' | 'uninspected'; label: string; shortLabel: string; count: number; tone: 'ember' | 'amber' }[] = [
+    { key: 'logs', label: 'Inspection Logs', shortLabel: 'Logs', count: totalInspections, tone: 'ember' },
+    { key: 'uninspected', label: 'Uninspected Equipment', shortLabel: 'Uninspected', count: notInspectedCount, tone: 'amber' },
+  ];
+
   return (
     <>
-      <div className="p-4 md:p-8">
-        <div className="mx-auto max-w-7xl space-y-6">
-          {/* Header */}
-          <div className="panel p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <p className="eyebrow">Personnel Portal</p>
-              <h1 className="page-title mt-1">
-                Equipment Inspection Logs
-              </h1>
-              <p className="page-subtitle mt-1">
-                Perform inspections on masterlist data, evaluate checklist questions, and upload verification photos.
-              </p>
-            </div>
+      <div className="staff-dashboard min-h-screen w-full bg-ink-950 p-3 text-ink-200 sm:p-4 md:p-6 lg:p-8">
+        <div className="mx-auto w-full max-w-[1600px] min-w-0 space-y-4 sm:space-y-5">
 
-            <button
-              onClick={() => setShowCreateModal(true)}
-              className="btn btn-primary text-xs px-4 py-2.5"
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              Perform New Inspection
-            </button>
-          </div>
-
-          {/* Filters & Search Bar */}
-          <div className="panel p-5 space-y-4">
-            {/* Row 1: search, entity, facility, type, status */}
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="flex-1 min-w-[140px]">
-                <label className="field-label">Search</label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="ID, inspector, type…"
-                    className="input pl-9 text-xs"
-                  />
-                  <svg className="absolute left-3 top-2.5 w-4 h-4 text-ink-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="11" cy="11" r="8" />
-                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-                  </svg>
+          {/* ── Header ── */}
+          <header className="panel min-w-0">
+            <div className="flex flex-col gap-4 p-4 sm:p-5 md:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-6 lg:py-5">
+              <div className="flex min-w-0 items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/logoyj.jpeg"
+                  alt=""
+                  className="h-10 w-10 shrink-0 rounded-lg border border-line bg-ink-950 object-contain p-1 sm:h-11 sm:w-11"
+                  draggable={false}
+                />
+                <div className="min-w-0">
+                  <h1 className="text-xl font-semibold tracking-tight text-ink-100 sm:text-2xl">Equipment Inspection Logs</h1>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-500">
+                    Record inspections, track corrective actions, and review pending equipment by period.
+                  </p>
                 </div>
               </div>
 
-              {isAdmin && (
-                <>
-                  <div className="flex-1 min-w-[130px]">
-                    <label className="field-label">Entity</label>
-                    <select
-                      value={selectedEntity}
-                      onChange={(e) => { const v = e.target.value; setSelectedEntity(v); if (v !== selectedEntity) setSelectedFacility('All'); }}
-                      className="input text-xs"
-                    >
-                      {uniqueEntities.map((e) => (
-                        <option key={e} value={e}>{e === 'All' ? 'All Entities' : e}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="flex-1 min-w-[130px]">
-                    <label className="field-label">Facility</label>
-                    <select
-                      value={selectedFacility}
-                      onChange={(e) => setSelectedFacility(e.target.value)}
-                      className="input text-xs"
-                    >
-                      {uniqueFacilities.map((f) => (
-                        <option key={f} value={f}>{f === 'All' ? 'All Facilities' : f}</option>
-                      ))}
-                    </select>
-                  </div>
-                </>
-              )}
-
-              <div className="flex-1 min-w-[130px]">
-                <label className="field-label">Equipment Type</label>
-                <select
-                  value={selectedType}
-                  onChange={(e) => setSelectedType(e.target.value)}
-                  className="input text-xs"
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <ToolsMenu id="inspections-tools-menu" sections={toolsMenuSections} />
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(true)}
+                  className="btn btn-primary min-h-[40px] gap-1.5 px-4 py-2 text-xs"
                 >
-                  <option value="All">All Types</option>
-                  <option value="Fire Extinguisher">Fire Extinguisher</option>
-                  <option value="Fire Alarm">Fire Alarm</option>
-                  <option value="Fire Hydrant">Fire Hydrant</option>
-                  <option value="Emergency Lamp">Emergency Lamp</option>
-                </select>
-              </div>
-
-              <div className="flex-1 min-w-[130px]">
-                <label className="field-label">Status</label>
-                <select
-                  value={selectedStatus}
-                  onChange={(e) => setSelectedStatus(e.target.value)}
-                  className="input text-xs"
-                >
-                  <option value="All">All Statuses</option>
-                  <option value="PASS">Pass Only</option>
-                  <option value="NEEDS_ATTENTION">Needs Attention</option>
-                </select>
+                  <PlusIcon size={14} /> New Inspection
+                </button>
               </div>
             </div>
+          </header>
 
-            {/* Row 2: period (month then week) */}
-            <div className="flex flex-wrap items-end gap-3 border-t border-line pt-4">
-              <div>
-                <label className="field-label">Month</label>
-                <select
+          {/* ── Filters ── */}
+          <section className="panel min-w-0 overflow-hidden" aria-label="Inspection filters">
+            <div className="space-y-3 p-4 sm:p-5">
+              <div className={`grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-x-2.5 gap-y-3 md:grid-cols-4 ${isAdmin ? '2xl:grid-cols-8' : 'xl:grid-cols-6'}`}>
+                <div className="order-1 col-span-2 min-w-0">
+                  <label htmlFor="inspections-search" className="field-label">Search</label>
+                  <div className="relative">
+                    <SearchIcon size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-500" />
+                    <input
+                      id="inspections-search"
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="ID, inspector, or type…"
+                      autoComplete="off"
+                      className="input min-w-0 w-full py-2 pl-9 pr-11 text-xs md:pr-9"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Clear search"
+                        title="Clear search"
+                        className="absolute right-1 top-1/2 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-800 hover:text-ink-100 md:h-8 md:w-8"
+                      >
+                        <XIcon size={13} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <FilterSelect
+                  id="inspections-filter-month"
+                  label="Month"
                   value={selectedMonth}
-                  onChange={(e) => setSelectedMonth(e.target.value)}
-                  className="input text-xs w-40"
+                  onChange={setSelectedMonth}
+                  className="order-2 md:order-6"
                 >
                   <option value="">All Months</option>
                   {monthOptions.map((m) => (
                     <option key={m} value={m}>{formatMonthYear(m)}</option>
                   ))}
-                </select>
-              </div>
+                </FilterSelect>
 
-              <div>
-                <label className="field-label">Week</label>
-                <select
-                  value={selectedWeek}
-                  onChange={(e) => setSelectedWeek(e.target.value)}
-                  disabled={!selectedMonth}
-                  className="input text-xs w-36"
+                <FilterToggle
+                  expanded={showFilters}
+                  onToggle={() => setShowFilters((v) => !v)}
+                  controls="inspections-mobile-filters"
+                  activeCount={
+                    (isAdmin && selectedEntity !== 'All' ? 1 : 0) +
+                    (isAdmin && selectedFacility !== 'All' ? 1 : 0) +
+                    (selectedType !== 'All' ? 1 : 0) +
+                    (selectedStatus !== 'All' ? 1 : 0) +
+                    (selectedWeek ? 1 : 0)
+                  }
+                  className="order-3 self-end"
+                />
+
+                <div
+                  id="inspections-mobile-filters"
+                  className={`order-4 col-span-2 grid-cols-2 gap-x-2.5 gap-y-3 md:contents ${showFilters ? 'grid' : 'hidden'}`}
                 >
-                  <option value="">All Weeks</option>
-                  {weekOptions.map((w) => (
-                    <option key={w} value={w}>{w}</option>
-                  ))}
-                </select>
+                  {isAdmin && (
+                    <>
+                      <FilterSelect
+                        id="inspections-filter-entity"
+                        label="Entity"
+                        value={selectedEntity}
+                        onChange={(v) => { setSelectedEntity(v); if (v !== selectedEntity) setSelectedFacility('All'); }}
+                        className="md:order-2"
+                      >
+                        {uniqueEntities.map((e) => (
+                          <option key={e} value={e}>{e === 'All' ? 'All Entities' : e}</option>
+                        ))}
+                      </FilterSelect>
+                      <FilterSelect
+                        id="inspections-filter-facility"
+                        label="Facility"
+                        value={selectedFacility}
+                        onChange={setSelectedFacility}
+                        className="md:order-3"
+                      >
+                        {uniqueFacilities.map((f) => (
+                          <option key={f} value={f}>{f === 'All' ? 'All Facilities' : f}</option>
+                        ))}
+                      </FilterSelect>
+                    </>
+                  )}
+
+                  <FilterSelect
+                    id="inspections-filter-type"
+                    label="Equipment Type"
+                    value={selectedType}
+                    onChange={setSelectedType}
+                    className="md:order-4"
+                  >
+                    <option value="All">All Types</option>
+                    <option value="Fire Extinguisher">Fire Extinguisher</option>
+                    <option value="Fire Alarm">Fire Alarm</option>
+                    <option value="Fire Hydrant">Fire Hydrant</option>
+                    <option value="Emergency Lamp">Emergency Lamp</option>
+                  </FilterSelect>
+
+                  <FilterSelect
+                    id="inspections-filter-status"
+                    label="Status"
+                    value={selectedStatus}
+                    onChange={setSelectedStatus}
+                    className="md:order-5"
+                  >
+                    <option value="All">All Statuses</option>
+                    <option value="PASS">Pass Only</option>
+                    <option value="NEEDS_ATTENTION">Needs Attention</option>
+                  </FilterSelect>
+
+                  <FilterSelect
+                    id="inspections-filter-week"
+                    label="Week"
+                    value={selectedWeek}
+                    onChange={setSelectedWeek}
+                    disabled={!selectedMonth}
+                    className="md:order-7"
+                  >
+                    <option value="">All Weeks</option>
+                    {weekOptions.map((w) => (
+                      <option key={w} value={w}>{w}</option>
+                    ))}
+                  </FilterSelect>
+                </div>
               </div>
 
-              <div className="flex gap-2 pb-0.5">
-                <button onClick={setThisMonth} className="btn btn-ghost text-xs px-3 py-2 whitespace-nowrap">
+              <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+                <button type="button" onClick={setThisMonth} className="btn btn-ghost min-h-[34px] px-3 py-1.5 text-xs">
                   This Month
                 </button>
-                {(selectedMonth || selectedWeek) && (
-                  <button onClick={clearPeriod} className="btn btn-ghost text-xs px-3 py-2 text-rose-400 hover:text-rose-600">
-                    Clear
+                {hasPeriodFilter && (
+                  <button type="button" onClick={clearPeriod} className="btn btn-ghost min-h-[34px] gap-1.5 px-3 py-1.5 text-xs">
+                    <XIcon size={12} /> Clear
                   </button>
                 )}
+                <span className="ml-auto text-[11px] tabular-nums text-ink-500" aria-live="polite">
+                  {periodLabel}
+                </span>
               </div>
             </div>
-          </div>
+          </section>
 
-          {/* Metrics Cards */}
-          {hasPeriodFilter ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-4">
-              <KpiCard label="Total Inspections" value={totalInspections} sub="In selected filters" color="text-ink-100" />
-              <KpiCard
-                label="Needs Attention"
-                value={openCount}
-                sub="OPEN · needs action"
-                color="text-rose-400"
-                borderColor="border-rose-900/30"
-              />
-              <KpiCard
-                label="Resolved (CAPA)"
-                value={resolvedCount}
-                sub="Corrective actions completed"
-                color="text-emerald-400"
-                borderColor="border-emerald-900/30"
-              />
-              <KpiCard
-                label="In Progress (CAPA)"
-                value={inProgressCount}
-                sub="Corrective actions ongoing"
-                color="text-amber-400"
-                borderColor="border-amber-900/30"
-              />
-              <KpiCard
-                label="Safe"
-                value={safeCount}
-                sub="PASS results"
-                color="text-emerald-400"
-                borderColor="border-emerald-900/30"
-              />
-              <KpiCard
-                label="Not Inspected"
-                value={notInspectedCount}
-                sub={`of ${totalMasterlistCount} total equipment`}
-                color={notInspectedCount > 0 ? 'text-amber-400' : 'text-emerald-400'}
-                borderColor={notInspectedCount > 0 ? 'border-amber-900/30' : 'border-emerald-900/30'}
-              />
-              <PassRateRing rate={healthScore} addressed={resolvedCount + inProgressCount} />
-            </div>
+          {!hasPeriodFilter ? (
+            /* ── Period gate: one prompt covers metrics, tabs and logs ── */
+            <section className="panel min-w-0 overflow-hidden" aria-label="Select a period">
+              <FilterRequired scope="inspection metrics, coverage, and logs" />
+            </section>
           ) : (
-            <div className="panel">
-              <FilterRequired scope="inspection metrics" />
-            </div>
-          )}
-
-          {/* Table */}
-          <div className="table-wrap">
-            {!hasPeriodFilter ? (
-              <FilterRequired scope="inspection logs" />
-            ) : (
             <>
-              {/* Tabs */}
-              <div className="flex overflow-x-auto border-b border-line bg-ink-950/40">
-                <button
-                  onClick={() => setActiveTab('logs')}
-                  className={`flex items-center gap-2 px-4 sm:px-5 py-3.5 text-xs sm:text-sm font-semibold transition-colors border-b-2 -mb-px whitespace-nowrap ${
-                    activeTab === 'logs' ? 'border-ember-500 text-ember-300' : 'border-transparent text-ink-400 hover:text-ink-100'
-                  }`}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <polyline points="14 2 14 8 20 8" />
-                  </svg>
-                  Inspection Logs
-                  <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${activeTab === 'logs' ? 'bg-ember-500/15 text-ember-300 border-ember-500/30' : 'bg-ink-800 text-ink-300 border-transparent'}`}>
-                    {totalInspections}
-                  </span>
-                </button>
+              {/* ── Metric ledger ── */}
+              <MetricLedger label="Inspection summary">
+                <MetricCell
+                  label="Total inspections"
+                  value={totalInspections}
+                  sub="In selected filters"
+                />
+                <MetricCell
+                  label="Needs attention"
+                  value={openCount}
+                  tone={openCount > 0 ? 'rose' : 'emerald'}
+                  sub="Open CAPA · needs action"
+                />
+                <MetricCell
+                  label="Resolved (CAPA)"
+                  value={resolvedCount}
+                  tone={resolvedCount > 0 ? 'emerald' : 'neutral'}
+                  sub="Corrective actions completed"
+                />
+                <MetricCell
+                  label="In progress (CAPA)"
+                  value={inProgressCount}
+                  tone={inProgressCount > 0 ? 'amber' : 'neutral'}
+                  sub="Corrective actions ongoing"
+                />
+                <MetricCell
+                  label="Safe"
+                  value={safeCount}
+                  tone={safeCount > 0 || totalInspections === 0 ? 'emerald' : 'neutral'}
+                  sub="PASS results"
+                />
+                <MetricCell
+                  label="Not inspected"
+                  value={notInspectedCount}
+                  tone={notInspectedCount > 0 ? 'amber' : 'emerald'}
+                  sub={`of ${totalMasterlistCount} total equipment`}
+                />
+                <ScoreCell rate={healthScore} addressed={resolvedCount + inProgressCount} />
+              </MetricLedger>
 
-                <button
-                  onClick={() => setActiveTab('uninspected')}
-                  className={`flex items-center gap-2 px-4 sm:px-5 py-3.5 text-xs sm:text-sm font-semibold transition-colors border-b-2 -mb-px whitespace-nowrap ${
-                    activeTab === 'uninspected' ? 'border-amber-500 text-amber-300' : 'border-transparent text-ink-400 hover:text-ink-100'
-                  }`}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  Uninspected Equipment
-                  <span className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${activeTab === 'uninspected' ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-ink-800 text-ink-300 border-transparent'}`}>
-                    {notInspectedCount}
-                  </span>
-                </button>
-              </div>
+              {/* ── Tabbed logs ── */}
+                            <section className="panel min-w-0 overflow-hidden" aria-label="Inspection logs">
+                {/* Tab bar */}
+                <div className="flex overflow-x-auto border-b border-line scrollbar-none" role="group" aria-label="Inspection view">
+                  {inspectionTabs.map((tab) => {
+                    const active = activeTab === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setActiveTab(tab.key)}
+                        aria-pressed={active}
+                        className={`-mb-px inline-flex min-h-[46px] flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap border-b-2 px-2 py-3 text-xs font-medium transition-colors sm:flex-none sm:gap-2 sm:px-4 ${
+                          active
+                            ? 'border-ink-100 text-ink-100'
+                            : 'border-transparent text-ink-500 hover:text-ink-200'
+                        }`}
+                      >
+                        <span className="sm:hidden">{tab.shortLabel}</span>
+                        <span className="hidden sm:inline">{tab.label}</span>
+                        <span className={`inline-flex min-w-[20px] items-center justify-center rounded-md border px-1 py-0.5 text-[11px] font-medium tabular-nums sm:min-w-[24px] sm:px-1.5 ${
+                          active ? `tone-${tab.tone}` : 'border-line bg-ink-850 text-ink-500'
+                        }`}>
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-            {activeTab === 'logs' ? (
-            <div className="overflow-x-auto">
-              <table className="mobile-cards w-full text-left">
-                <thead>
-                  <tr className="border-b border-line bg-ink-950/40">
-                    <th className="th">Equipment ID</th>
-                    <th className="th">Type</th>
-                    <th className="th">Entity / Facility</th>
-                    <th className="th">Date / Period</th>
-                    <th className="th">Inspector</th>
-                    <th className="th">Status</th>
-                    <th className="th text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {loading ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-ink-500">
-                        <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500 mb-2" />
-                        <p className="text-xs">Loading inspection logs...</p>
-                      </td>
-                    </tr>
-                  ) : filteredInspections.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-ink-500">
-                        No inspection records found.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredInspections.map((item) => {
-                      const entity = item.equipment?.entity || '';
-                      const facility = item.equipment?.facility || '';
-                      const isPass = item.status === 'PASS';
-                      return (
-                        <tr key={item.id} className="transition-colors hover:bg-white/[0.03]">
-                          <td data-label="Equipment ID" className="td font-bold text-ink-100">{item.equipment_no_id}</td>
-                          <td data-label="Type" className="td">
-                            <span
-                              className={`inline-flex items-center rounded-lg border px-2 py-1 text-xs font-medium ${getTypeBadgeColor(
-                                item.equipment_type
-                              )}`}
-                            >
-                              {item.equipment_type}
-                            </span>
-                          </td>
-                          <td data-label="Entity / Facility" className="td text-xs">
-                            {entity && <div className="text-ink-200 font-medium">{entity}</div>}
-                            {facility && <div className="text-ink-500 text-[11px]">{facility}</div>}
-                            {!entity && !facility && <span className="text-ink-600 italic">—</span>}
-                          </td>
-                          <td data-label="Date / Period" className="td text-xs text-ink-300">
-                            <div>{item.inspection_date}</div>
-                            <div className="text-ink-500 text-[11px]">
-                              {item.week} ({item.month_year})
-                            </div>
-                          </td>
-                          <td data-label="Inspector" className="td text-xs text-ink-200">{item.inspector_name}</td>
-                          <td data-label="Status" className="td">
-                            {(() => {
+                <div key={activeTab} className="animate-rise">
+                  {activeTab === 'logs' ? (
+                    <div className="overflow-x-auto">
+                      <table className="mobile-cards w-full min-w-[980px] text-left">
+                        <thead>
+                          <tr className="border-b border-line bg-ink-950/40">
+                            <th className="th">Equipment ID</th>
+                            <th className="th">Type</th>
+                            <th className="th">Entity / Facility</th>
+                            <th className="th">Date / Period</th>
+                            <th className="th">Inspector</th>
+                            <th className="th">Status</th>
+                            <th className="th text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-line">
+                          {loading ? (
+                            <tr>
+                              <td colSpan={7} className="px-4 py-14 text-center">
+                                <div className="mb-2 inline-block h-6 w-6 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
+                                <p className="text-xs text-ink-500">Loading inspection logs…</p>
+                              </td>
+                            </tr>
+                          ) : filteredInspections.length === 0 ? (
+                            <tr>
+                              <td colSpan={7} className="px-4 py-14 text-center">
+                                <p className="text-sm text-ink-400">No inspection records match your filters.</p>
+                              </td>
+                            </tr>
+                          ) : (
+                            filteredInspections.map((item) => {
+                              const entity = item.equipment?.entity || '';
+                              const facility = item.equipment?.facility || '';
+                              const isPass = item.status === 'PASS';
                               const improvement = improvementsMap.get(item.id);
-                              const shownAsCapa = !isPass && !!improvement;
-                              if (shownAsCapa) {
-                                const capaResolved = improvement.status === 'RESOLVED';
-                                const capaInProgress = improvement.status === 'IN_PROGRESS';
-                                return (
-                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                                    capaResolved ? 'tone-emerald' : capaInProgress ? 'tone-amber' : 'tone-rose'
-                                  }`}>
-                                    {capaResolved ? (
-                                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                        <polyline points="20 6 9 17 4 12" />
-                                      </svg>
-                                    ) : capaInProgress ? (
-                                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                        <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                                      </svg>
-                                    ) : (
-                                      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                        <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                                        <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-                                      </svg>
-                                    )}
-                                    {capaResolved ? 'RESOLVED' : capaInProgress ? 'IN PROGRESS' : 'OPEN'}
-                                  </span>
-                                );
-                              }
+                              const capaStatus = improvement?.status || 'OPEN';
+                              const capaLabel = capaStatus === 'RESOLVED' ? 'Resolved' : capaStatus === 'IN_PROGRESS' ? 'In progress' : 'Open';
                               return (
-                                <span
-                                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border ${
-                                    isPass ? 'tone-emerald' : 'tone-rose'
-                                  }`}
-                                >
-                                  {isPass ? (
-                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                      <polyline points="20 6 9 17 4 12" />
-                                    </svg>
-                                  ) : (
-                                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                                      <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                                      <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
-                                    </svg>
-                                  )}
-                                  {isPass ? (isRefillSkipped(item) ? 'PASS · REFILL' : 'PASS') : 'NEEDS ATTENTION'}
-                                </span>
+                                <tr key={item.id} className="transition-colors hover:bg-ink-950/40">
+                                  <td data-label="Equipment ID" className="td font-semibold text-ink-100">{item.equipment_no_id}</td>
+                                  <td data-label="Type" className="td">
+                                    <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${getTypeBadgeColor(item.equipment_type)}`}>
+                                      {item.equipment_type}
+                                    </span>
+                                  </td>
+                                  <td data-label="Entity / Facility" className="td text-xs">
+                                    {entity && <div className="font-medium text-ink-200">{entity}</div>}
+                                    {facility && <div className="text-[11px] text-ink-500">{facility}</div>}
+                                    {!entity && !facility && <span className="italic text-ink-600">—</span>}
+                                  </td>
+                                  <td data-label="Date / Period" className="td text-xs text-ink-300">
+                                    <div>{item.inspection_date}</div>
+                                    <div className="text-[11px] text-ink-500">{item.week} ({item.month_year})</div>
+                                  </td>
+                                  <td data-label="Inspector" className="td text-xs text-ink-200">{item.inspector_name}</td>
+                                  <td data-label="Status" className="td">
+                                    {!isPass && improvement ? (
+                                      <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                        capaStatus === 'RESOLVED'
+                                          ? 'tone-emerald'
+                                          : capaStatus === 'IN_PROGRESS'
+                                            ? 'tone-amber'
+                                            : 'tone-rose'
+                                      }`}>
+                                        {capaStatus === 'RESOLVED'
+                                          ? <CheckIcon size={11} />
+                                          : capaStatus === 'IN_PROGRESS'
+                                            ? <ClockIcon size={11} />
+                                            : <AlertTriangleIcon size={11} />}
+                                        {capaLabel}
+                                      </span>
+                                    ) : (
+                                      <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium ${
+                                        isPass ? 'tone-emerald' : 'tone-rose'
+                                      }`}>
+                                        {isPass ? <CheckIcon size={11} /> : <AlertTriangleIcon size={11} />}
+                                        {isPass ? (isRefillSkipped(item) ? 'PASS · Refill' : 'PASS') : 'Needs attention'}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td data-label="Actions" className="td text-right">
+                                    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                                      {userRole === 'admin' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditingRecord(item)}
+                                          className="btn btn-ghost min-h-[30px] gap-1.5 px-2.5 py-1 text-[11px] text-ink-300"
+                                          title="Edit this inspection log (Admin only)"
+                                        >
+                                          <PencilIcon size={12} /> Edit
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setViewingRecord(item)}
+                                        className="btn btn-ghost min-h-[30px] px-3 py-1 text-[11px] text-ink-200"
+                                      >
+                                        View Detail
+                                      </button>
+                                      {userRole === 'admin' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleDelete(item.id, item.equipment_no_id)}
+                                          className="btn btn-danger-soft min-h-[30px] px-2.5 py-1 text-[11px]"
+                                          title="Delete inspection (Admin only)"
+                                        >
+                                          Delete
+                                        </button>
+                                      )}
+                                    </div>
+                                  </td>
+                                </tr>
                               );
-                            })()}
-                          </td>
-                          <td data-label="Actions" className="td text-right">
-                            <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-0">
-                              {userRole === 'admin' && (
-                                <button
-                                  onClick={() => setEditingRecord(item)}
-                                  className="btn btn-ghost text-xs px-2.5 py-1 text-amber-400 hover:bg-amber-950/30 font-medium"
-                                  title="Edit this inspection log (Admin Only)"
-                                >
-                                  <PencilIcon size={12} /> Edit
-                                </button>
-                              )}
-                              <button
-                                onClick={() => setViewingRecord(item)}
-                                className="btn btn-ghost text-xs px-3 py-1"
-                              >
-                                View Detail
-                              </button>
-                              {userRole === 'admin' && (
-                                <button
-                                  onClick={() => handleDelete(item.id, item.equipment_no_id)}
-                                  className="btn btn-danger-soft text-xs px-2.5 py-1"
-                                  title="Delete inspection (Admin Only)"
-                                >
-                                  Delete
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-            ) : (
-            <>
-            {!isAdmin && userPicId && (
-              <div className="px-4 py-2.5 border-b border-amber-200 bg-white text-[11px] text-amber-800/90 flex items-center gap-2">
-                <svg className="shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
-                Showing only equipment assigned to you as <strong className="text-amber-700">PIC 1 / PIC 2</strong>. These are the items left uninspected for you in this period.
-              </div>
-            )}
-            <div className="overflow-x-auto">
-              <table className="mobile-cards w-full table-fixed text-left">
-                <thead>
-                  <tr className="border-b border-line bg-ink-950/40">
-                    <th className="th w-[15%]">Equipment ID</th>
-                    <th className="th w-[12%]">Type</th>
-                    <th className="th w-[17%]">Entity / Facility</th>
-                    <th className="th w-[16%]">Area / Location</th>
-                    <th className="th w-[13%]">PIC 1</th>
-                    <th className="th w-[13%]">PIC 2</th>
-                    <th className="th w-[14%] text-right">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {loading ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-ink-500">
-                        <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500 mb-2" />
-                        <p className="text-xs">Loading equipment...</p>
-                      </td>
-                    </tr>
-                  ) : uninspSlice.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-ink-500">
-                        <p className="text-sm">
-                          {notInspectedCount === 0
-                            ? 'All equipment in the masterlist has been inspected. No pending items.'
-                            : 'No uninspected equipment match your filters.'}
-                        </p>
-                      </td>
-                    </tr>
+                            })
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   ) : (
-                    uninspSlice.map((equip) => (
-                      <tr key={equip.id} className="transition-colors hover:bg-white/[0.03]">
-                        <td data-label="Equipment ID" className="td font-bold text-amber-400">
-                          <span className="block truncate">{equip.no_id}</span>
-                        </td>
-                        <td data-label="Type" className="td">
-                          <span className={`inline-flex items-center rounded-lg border px-2 py-1 text-xs font-medium ${getTypeBadgeColor(equip.type)}`}>
-                            {equip.type}
-                          </span>
-                        </td>
-                        <td data-label="Entity / Facility" className="td text-xs">
-                          {equip.entity && <div className="text-ink-200 font-medium truncate">{equip.entity}</div>}
-                          {equip.facility && <div className="text-ink-500 text-[11px] truncate">{equip.facility}</div>}
-                          {!equip.entity && !equip.facility && <span className="text-ink-600 italic">—</span>}
-                        </td>
-                        <td data-label="Area / Location" className="td text-xs text-ink-300">
-                          <span className="block truncate">
-                            {[equip.area, equip.location].filter(Boolean).join(' · ') || (equip.area || '—')}
-                          </span>
-                        </td>
-                        <td data-label="PIC 1" className="td">
-                          <PicCell pic={equip.pic_1} accent="border-amber-400/40 text-amber-400 bg-amber-950/40" />
-                        </td>
-                        <td data-label="PIC 2" className="td">
-                          <PicCell pic={equip.pic_2} accent="border-amber-400/40 text-amber-400 bg-amber-950/40" />
-                        </td>
-                        <td data-label="Status" className="td text-right">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border tone-amber whitespace-nowrap">
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                              <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-                            </svg>
-                            Not Inspected
-                          </span>
-                        </td>
-                      </tr>
-                    ))
+                    <>
+                      {!isAdmin && userPicId && (
+                        <div className="flex items-start gap-2.5 border-b border-line bg-ink-850/60 px-4 py-3 text-[11px] leading-relaxed text-ink-400 sm:px-5">
+                          <AlertTriangleIcon size={14} className="mt-0.5 shrink-0 staff-tone-amber" />
+                          <p>
+                            Showing only equipment assigned to you as{' '}
+                            <span className="font-medium text-ink-200">PIC 1 / PIC 2</span>. These are the items left uninspected for you in this period.
+                          </p>
+                        </div>
+                      )}
+                      <div className="overflow-x-auto">
+                        <table className="mobile-cards w-full min-w-[960px] text-left">
+                          <thead>
+                            <tr className="border-b border-line bg-ink-950/40">
+                              <th className="th">Equipment ID</th>
+                              <th className="th">Type</th>
+                              <th className="th">Entity / Facility</th>
+                              <th className="th">Area / Location</th>
+                              <th className="th">PIC 1</th>
+                              <th className="th">PIC 2</th>
+                              <th className="th text-right">Status</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-line">
+                            {loading ? (
+                              <tr>
+                                <td colSpan={7} className="px-4 py-14 text-center">
+                                  <div className="mb-2 inline-block h-6 w-6 animate-spin rounded-full border-2 border-ink-700 border-t-ember-500" />
+                                  <p className="text-xs text-ink-500">Loading equipment…</p>
+                                </td>
+                              </tr>
+                            ) : uninspSlice.length === 0 ? (
+                              <tr>
+                                <td colSpan={7} className="px-4 py-14 text-center">
+                                  <p className="mx-auto max-w-md text-sm text-ink-400">
+                                    {notInspectedCount === 0
+                                      ? 'All equipment in the masterlist has been inspected. No pending items.'
+                                      : 'No uninspected equipment match your filters.'}
+                                  </p>
+                                </td>
+                              </tr>
+                            ) : (
+                              uninspSlice.map((equip) => (
+                                <tr key={equip.id} className="transition-colors hover:bg-ink-950/40">
+                                  <td data-label="Equipment ID" className="td font-semibold staff-tone-amber">
+                                    <span className="block truncate">{equip.no_id}</span>
+                                  </td>
+                                  <td data-label="Type" className="td">
+                                    <span className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium ${getTypeBadgeColor(equip.type)}`}>
+                                      {equip.type}
+                                    </span>
+                                  </td>
+                                  <td data-label="Entity / Facility" className="td text-xs">
+                                    {equip.entity && <div className="truncate font-medium text-ink-200">{equip.entity}</div>}
+                                    {equip.facility && <div className="truncate text-[11px] text-ink-500">{equip.facility}</div>}
+                                    {!equip.entity && !equip.facility && <span className="italic text-ink-600">—</span>}
+                                  </td>
+                                  <td data-label="Area / Location" className="td text-xs text-ink-300">
+                                    <span className="block truncate">
+                                      {[equip.area, equip.location].filter(Boolean).join(' · ') || (equip.area || '—')}
+                                    </span>
+                                  </td>
+                                  <td data-label="PIC 1" className="td">
+                                    <PicCell pic={equip.pic_1} accent="staff-tone-amber" />
+                                  </td>
+                                  <td data-label="PIC 2" className="td">
+                                    <PicCell pic={equip.pic_2} accent="staff-tone-amber" />
+                                  </td>
+                                  <td data-label="Status" className="td text-right">
+                                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] font-medium tone-amber">
+                                      <AlertTriangleIcon size={11} />
+                                      Not inspected
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                      <Pagination
+                        total={uninspectedRows.length}
+                        page={uninspPage}
+                        pageSize={PAGE_SIZE}
+                        onChange={setUninspPage}
+                      />
+                    </>
                   )}
-                </tbody>
-              </table>
-            </div>
-            <Pagination
-              total={uninspectedRows.length}
-              page={uninspPage}
-              pageSize={PAGE_SIZE}
-              onChange={setUninspPage}
-            />
+                </div>
+              </section>
             </>
-            )}
-            </>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
       {/* Modal for Creating or Editing Inspection */}
       {(showCreateModal || editingRecord) && (
-        <div className="fixed inset-0 z-50 overflow-y-auto p-4 md:p-6 bg-ink-950/80 backdrop-blur-md flex justify-center items-start animate-fade">
+        <div className="fixed inset-0 z-50 overflow-y-auto p-4 md:p-6 bg-ink-950/80 backdrop-blur-md flex justify-center items-start animate-rise">
           <div className="relative w-full max-w-4xl bg-ink-900 border border-line rounded-2xl shadow-2xl shadow-black/40 p-6 my-auto sm:my-8">
             <div className="flex items-center justify-between border-b border-line pb-4 mb-6">
               <h2 className="text-lg font-semibold text-ink-100">
