@@ -12,6 +12,7 @@ import QRScannerModal from '@/app/components/ui/QRScannerModal';
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LinkIcon, SearchIcon, XIcon } from '@/app/components/ui/icons';
 import type { ImprovementRecord } from '@/app/components/inspection/ImprovementModal';
 import { isRefillSkipped } from '@/app/lib/inspectionRefill';
+import type { GuestEquipmentExportRow, GuestExportFilter, GuestInspectionExportRow } from '@/app/lib/guestExcel';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -165,28 +166,6 @@ function handleTabListKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
           : (current - 1 + tabs.length) % tabs.length;
   tabs[next].focus();
   tabs[next].click();
-}
-
-// ─── CSV export helpers ──────────────────────────────────────────────────────
-
-function csvEscape(value: unknown): string {
-  const s = value == null ? '' : String(value);
-  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-function downloadCsv(filename: string, rows: unknown[][]): void {
-  // BOM keeps UTF-8 characters (names, remarks) intact when opened in Excel.
-  const csv = '\uFEFF' + rows.map((r) => r.map(csvEscape).join(',')).join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
 }
 
 // ─── Main Page ────────────────────────────────────────────────────────────────
@@ -1015,6 +994,9 @@ function GuestReportsInner() {
   );
   const [reloadTrigger, setReloadTrigger] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<{ done: number; total: number } | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const recordsRef = useRef<HTMLDivElement | null>(null);
@@ -1358,57 +1340,93 @@ function GuestReportsInner() {
   };
 
   // Export every filtered row of the active tab (not just the visible page).
-  const csvRowsForActiveTab =
+  const exportRowCount =
     activeTab === 'uninspected' ? uninspectedRows.length
       : activeTab === 'safe' ? safeRows.length
         : activeTab === 'unsafe' ? unsafeRows.length
           : filteredInspections.length;
 
-  const exportActiveCsv = () => {
-    const stampParts = ['inspection', activeTab];
-    if (selectedMonth) stampParts.push(selectedMonth.replace('/', '-'));
-    if (selectedWeek) stampParts.push(selectedWeek.replace(/\s+/g, '').toLowerCase());
-    const filename = `${stampParts.join('-')}.csv`;
+  const exportActiveExcel = async () => {
+    if (exporting || loading || !hasPeriodFilter || exportRowCount === 0) return;
+    setExporting(true);
+    setExportProgress(null);
+    setExportError(null);
 
-    if (activeTab === 'uninspected') {
-      downloadCsv(filename, [
-        ['Equipment ID', 'Type', 'Entity', 'Facility', 'Area', 'Location', 'PIC 1', 'PIC 2'],
-        ...uninspectedRows.map((e) => [
-          e.no_id, e.type, e.entity ?? '', e.facility ?? '', e.area ?? '', e.location ?? '',
-          e.pic_1?.name ?? '', e.pic_2?.name ?? '',
-        ]),
-      ]);
-      return;
+    try {
+      // Dynamically imported so ExcelJS stays out of the initial page bundle.
+      const { exportGuestExcel, guestExcelFilename } = await import('@/app/lib/guestExcel');
+      const filters: GuestExportFilter[] = [];
+      if (searchQuery.trim()) filters.push({ label: 'Search', value: searchQuery.trim() });
+      if (selectedType !== 'All') filters.push({ label: 'Type', value: selectedType });
+      if (selectedEntity !== 'All') filters.push({ label: 'Entity', value: selectedEntity });
+      if (selectedFacility !== 'All') filters.push({ label: 'Facility', value: selectedFacility });
+      if (selectedMonth) filters.push({ label: 'Month', value: selectedMonth });
+      if (selectedWeek) filters.push({ label: 'Week', value: selectedWeek });
+
+      const shared = {
+        filters,
+        periodLabel: periodText,
+        generatedAt: new Date(),
+        filename: guestExcelFilename(activeTab, selectedMonth, selectedWeek),
+        onPhotoProgress: (done: number, total: number) => setExportProgress({ done, total }),
+      };
+
+      if (activeTab === 'uninspected') {
+        const rows: GuestEquipmentExportRow[] = uninspectedRows.map((e) => ({
+          no_id: e.no_id,
+          type: e.type,
+          entity: e.entity ?? '',
+          facility: e.facility ?? '',
+          area: e.area ?? '',
+          location: e.location ?? '',
+          pic_1: e.pic_1?.name ?? '',
+          pic_2: e.pic_2?.name ?? '',
+        }));
+        await exportGuestExcel({
+          ...shared,
+          tab: 'uninspected',
+          rows,
+          totalMasterlist: totalMasterlistCount,
+        });
+      } else {
+        const sourceRows = activeTab === 'safe' ? safeRows : activeTab === 'unsafe' ? unsafeRows : filteredInspections;
+        const rows: GuestInspectionExportRow[] = sourceRows.map((item) => {
+          const imp = improvementsMap.get(item.id);
+          return {
+            id: item.id,
+            equipment_no_id: item.equipment_no_id,
+            equipment_type: item.equipment_type,
+            entity: item.equipment?.entity ?? '',
+            facility: item.equipment?.facility ?? '',
+            area: item.equipment?.area ?? '',
+            location: item.equipment?.location ?? '',
+            inspection_date: item.inspection_date,
+            week: item.week,
+            month_year: item.month_year,
+            pic_1: item.equipment?.pic_1?.name ?? '',
+            pic_2: item.equipment?.pic_2?.name ?? '',
+            inspector_name: item.inspector_name,
+            is_pass: item.status === 'PASS',
+            is_refill: item.status === 'PASS' && isRefillSkipped(item),
+            capa_status: imp?.status ?? '',
+            remarks: item.remarks ?? '',
+            action_taken: item.action_taken ?? '',
+            photo_urls: (item.photo_url || '').split(',').map((p) => p.trim()).filter(Boolean),
+          };
+        });
+        await exportGuestExcel({
+          ...shared,
+          tab: activeTab,
+          rows,
+        });
+      }
+    } catch (err) {
+      console.error('Guest Excel export failed', err);
+      setExportError('Excel export failed. Please try again.');
+    } finally {
+      setExporting(false);
+      setExportProgress(null);
     }
-
-    const rows =
-      activeTab === 'safe' ? safeRows
-        : activeTab === 'unsafe' ? unsafeRows
-          : filteredInspections;
-
-    downloadCsv(filename, [
-      ['Equipment ID', 'Type', 'Entity', 'Facility', 'Area', 'Location', 'Inspection Date', 'Week', 'Month/Year', 'PIC 1', 'PIC 2', 'Inspector', 'Result', 'CAPA Status', 'Remarks'],
-      ...rows.map((item) => {
-        const imp = improvementsMap.get(item.id);
-        return [
-          item.equipment_no_id,
-          item.equipment_type,
-          item.equipment?.entity ?? '',
-          item.equipment?.facility ?? '',
-          item.equipment?.area ?? '',
-          item.equipment?.location ?? '',
-          item.inspection_date,
-          item.week,
-          item.month_year,
-          item.equipment?.pic_1?.name ?? '',
-          item.equipment?.pic_2?.name ?? '',
-          item.inspector_name,
-          item.status === 'PASS' ? (isRefillSkipped(item) ? 'PASS (REFILL)' : 'PASS') : 'NEEDS ATTENTION',
-          imp ? imp.status.replace(/_/g, ' ') : '',
-          item.remarks ?? '',
-        ];
-      }),
-    ]);
   };
 
   // ─── Render ──────────────────────────────────────────────────────────────
@@ -1801,19 +1819,39 @@ function GuestReportsInner() {
                 </button>
                 <button
                   type="button"
-                  onClick={exportActiveCsv}
-                  disabled={loading || !hasPeriodFilter || csvRowsForActiveTab === 0}
-                  aria-label="Export the active tab as CSV"
+                  onClick={exportActiveExcel}
+                  disabled={loading || exporting || !hasPeriodFilter || exportRowCount === 0}
+                  aria-label={exporting ? 'Preparing Excel export' : 'Export the active tab as Excel'}
+                  aria-busy={exporting || undefined}
                   className="btn btn-ghost min-h-[40px] items-center gap-1.5 px-2.5 py-2 text-xs sm:min-h-[36px] sm:px-3"
                   title={
                     !hasPeriodFilter
                       ? 'Pick a period to export records'
-                      : `Export ${csvRowsForActiveTab} ${activeTab} row${csvRowsForActiveTab === 1 ? '' : 's'} as CSV`
+                      : exporting
+                        ? exportProgress && exportProgress.total > 0
+                          ? `Embedding inspection photos ${exportProgress.done}/${exportProgress.total}…`
+                          : 'Preparing Excel workbook…'
+                        : `Export ${exportRowCount} ${activeTab} row${exportRowCount === 1 ? '' : 's'} as Excel`
                   }
                 >
-                  <DownloadIcon size={14} />
-                  <span className="hidden sm:inline">Export CSV</span>
+                  {exporting ? (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="animate-spin" aria-hidden="true">
+                      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                    </svg>
+                  ) : (
+                    <DownloadIcon size={14} />
+                  )}
+                  <span className="hidden sm:inline">
+                    {exporting
+                      ? (exportProgress && exportProgress.total > 0 ? `Photos ${exportProgress.done}/${exportProgress.total}` : 'Preparing…')
+                      : 'Export Excel'}
+                  </span>
                 </button>
+                {exportError && (
+                  <span role="alert" className="basis-full text-[11px] font-medium text-rose-600 lg:order-last lg:basis-full lg:text-right">
+                    {exportError}
+                  </span>
+                )}
                 <span role="status" aria-live="polite" className="sr-only">
                   {copied ? 'Link copied to clipboard' : ''}
                 </span>

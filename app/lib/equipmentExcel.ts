@@ -897,36 +897,39 @@ function exportCountText(options: EquipmentExportOptions): string {
 }
 
 function writeExportDataSheet(workbook: ExcelJS.Workbook, options: EquipmentExportOptions, stats: EquipmentStats, timestamp: Date): void {
+    const EXPORT_LAST_COL = LAST_COL + 1;
     const ws = workbook.addWorksheet('Equipment Data', {
         properties: { tabColor: { argb: argb(COLORS.ember) } },
     });
-    applyColumnWidths(ws, EQUIPMENT_EXCEL_COLUMNS.map(col => col.width));
-    writeBanner(ws, LAST_COL, 'FIRE SAFETY EQUIPMENT MASTERLIST');
-    writeInfoStrip(ws, 3, LAST_COL, reportStrip(
+    applyColumnWidths(ws, [6, ...EQUIPMENT_EXCEL_COLUMNS.map(col => col.width)]);
+    writeBanner(ws, EXPORT_LAST_COL, 'FIRE SAFETY EQUIPMENT MASTERLIST');
+    writeInfoStrip(ws, 3, EXPORT_LAST_COL, reportStrip(
         `Exported ${formatTimestamp(timestamp)}   •   ${exportScopeText(options)}   •   ${exportCountText(options)}`,
     ));
     addKpiStrip(ws, 4, [
         { from: 1, to: 4, label: 'TOTAL RECORDS', value: String(stats.total), valueColor: COLORS.text },
         { from: 5, to: 7, label: 'EXPIRED', value: String(stats.expired), valueColor: stats.expired > 0 ? COLORS.dangerText : COLORS.textSoft },
         { from: 8, to: 10, label: 'EXPIRING ≤ 30 DAYS', value: String(stats.expiring), valueColor: stats.expiring > 0 ? COLORS.warnText : COLORS.textSoft },
-        { from: 11, to: 14, label: 'MISSING PIC', value: String(stats.missingPic), valueColor: stats.missingPic > 0 ? COLORS.warnText : COLORS.textSoft },
+        { from: 11, to: 15, label: 'MISSING PIC', value: String(stats.missingPic), valueColor: stats.missingPic > 0 ? COLORS.warnText : COLORS.textSoft },
     ]);
 
     ws.getRow(EXPORT_HEADER_ROW).height = 32;
+    const noHeader = ws.getCell(EXPORT_HEADER_ROW, 1);
+    noHeader.value = 'No.';
+    styleTableHeader(noHeader, 'medium', COLORS.ember);
     EQUIPMENT_EXCEL_COLUMNS.forEach((col, index) => {
-        const cell = ws.getCell(EXPORT_HEADER_ROW, index + 1);
+        const cell = ws.getCell(EXPORT_HEADER_ROW, index + 2);
         cell.value = col.header;
         styleTableHeader(cell, 'medium', COLORS.ember);
     });
 
     if (options.rows.length === 0) {
-        mergeRow(ws, EXPORT_FIRST_DATA_ROW, 1, LAST_COL, 'No equipment records match the current filters.', {
+        mergeRow(ws, EXPORT_FIRST_DATA_ROW, 1, EXPORT_LAST_COL, 'No equipment records match the current filters.', {
             height: 32,
             fill: COLORS.zebra,
             font: { name: FONT_NAME, size: 10, italic: true, color: { argb: argb(COLORS.muted) } },
             alignment: { vertical: 'middle', horizontal: 'center' },
         });
-        ws.views = [{ state: 'frozen', xSplit: 1, ySplit: EXPORT_HEADER_ROW, topLeftCell: `B${EXPORT_FIRST_DATA_ROW}` }];
     } else {
         const rowBorder = boxBorder(COLORS.borderSoft);
         const whiteFill = solid(COLORS.white);
@@ -936,8 +939,14 @@ function writeExportDataSheet(workbook: ExcelJS.Workbook, options: EquipmentExpo
             ws.getRow(r).height = 20;
             const fill = index % 2 === 1 ? zebraFill : whiteFill;
             const expiry = fireExtinguisherExpiry(row, timestamp);
+            const noCell = ws.getCell(r, 1);
+            noCell.value = index + 1;
+            noCell.font = { name: FONT_NAME, size: 10, color: { argb: argb(COLORS.text) } };
+            noCell.fill = fill;
+            noCell.border = rowBorder;
+            noCell.alignment = { vertical: 'middle', horizontal: 'center' };
             EQUIPMENT_EXCEL_COLUMNS.forEach((col, colIdx) => {
-                const cell = ws.getCell(r, colIdx + 1);
+                const cell = ws.getCell(r, colIdx + 2);
                 const value = exportCellValue(row, col.key);
                 cell.value = value;
                 cell.font = { name: FONT_NAME, size: 10, color: { argb: argb(COLORS.text) } };
@@ -959,9 +968,9 @@ function writeExportDataSheet(workbook: ExcelJS.Workbook, options: EquipmentExpo
             });
         });
         const lastRow = EXPORT_FIRST_DATA_ROW + options.rows.length - 1;
-        ws.autoFilter = `A${EXPORT_HEADER_ROW}:${colLetter(LAST_COL)}${lastRow}`;
-        ws.views = [{ state: 'frozen', xSplit: 1, ySplit: EXPORT_HEADER_ROW, topLeftCell: `B${EXPORT_FIRST_DATA_ROW}` }];
+        ws.autoFilter = `A${EXPORT_HEADER_ROW}:${colLetter(EXPORT_LAST_COL)}${lastRow}`;
     }
+    ws.views = [{ state: 'frozen', xSplit: 2, ySplit: EXPORT_HEADER_ROW, topLeftCell: `C${EXPORT_FIRST_DATA_ROW}` }];
 
     applyPrintSetup(ws, {
         printTitlesRow: `${EXPORT_HEADER_ROW}:${EXPORT_HEADER_ROW}`,
@@ -985,18 +994,16 @@ function writeSummaryTableHeader(ws: ExcelJS.Worksheet, row: number, labels: rea
             right: line('thin', COLORS.border),
         };
     });
-    ws.getRow(row).height = 24;
+    ws.getRow(row).height = 28;
 }
 
 function writeSummaryTableRow(
     ws: ExcelJS.Worksheet,
     row: number,
-    label: string,
-    summary: RowSummary,
-    options: { total?: boolean; striped?: boolean } = {},
+    values: ReadonlyArray<string | number>,
+    options: { total?: boolean; striped?: boolean; numFmts?: ReadonlyArray<string | undefined> } = {},
 ): void {
     const bg = options.total ? COLORS.accentSoft : options.striped ? COLORS.zebra : COLORS.white;
-    const values: Array<string | number> = [label, summary.total, summary.expired, summary.expiring, summary.missingPic];
     values.forEach((value, index) => {
         const cell = ws.getCell(row, index + 1);
         cell.value = value;
@@ -1011,62 +1018,109 @@ function writeSummaryTableRow(
         cell.border = options.total
             ? { ...boxBorder(COLORS.border), top: line('medium', COLORS.ember) }
             : { bottom: line('thin', COLORS.borderSoft), left: line('thin', COLORS.borderSoft), right: line('thin', COLORS.borderSoft) };
+        const numFmt = options.numFmts?.[index];
+        if (numFmt) cell.numFmt = numFmt;
     });
     ws.getRow(row).height = 21;
+}
+
+const SUMMARY_WIDTHS: readonly number[] = [27, 12, 11, 15, 12, 13, 13, 13];
+const SUMMARY_LAST_COL = SUMMARY_WIDTHS.length;
+const SUMMARY_NUM_FMTS: ReadonlyArray<string | undefined> = [undefined, undefined, undefined, undefined, undefined, '0%', '0%', '0%'];
+
+function summaryBreakdownValues(item: RowSummary & { label: string }, grandTotal: number): Array<string | number> {
+    return [
+        item.label,
+        item.total,
+        item.expired,
+        item.expiring,
+        item.missingPic,
+        item.total > 0 ? (item.expired + item.expiring) / item.total : 0,
+        grandTotal > 0 ? item.total / grandTotal : 0,
+        item.total > 0 ? (item.total - item.missingPic) / item.total : 0,
+    ];
+}
+
+function writeEquipmentSummaryTable(
+    ws: ExcelJS.Worksheet,
+    startRow: number,
+    sectionTitle: string,
+    firstHeader: string,
+    items: ReadonlyArray<RowSummary & { label: string }>,
+    totals: RowSummary,
+    emptyMessage: string,
+): number {
+    let row = startRow;
+    writeSectionBar(ws, row, 1, SUMMARY_LAST_COL, sectionTitle);
+    row += 1;
+    writeSummaryTableHeader(ws, row, [
+        firstHeader,
+        'Records',
+        'Expired',
+        'Expiring ≤ 30 days',
+        'Missing PIC',
+        'Expiry Watch Rate',
+        'Share of Total',
+        'PIC Coverage',
+    ]);
+    row += 1;
+    if (items.length === 0) {
+        mergeRow(ws, row, 1, SUMMARY_LAST_COL, emptyMessage, {
+            height: 22,
+            fill: COLORS.zebra,
+            font: { name: FONT_NAME, size: 9.5, italic: true, color: { argb: argb(COLORS.muted) } },
+            alignment: { vertical: 'middle', horizontal: 'center' },
+            border: { bottom: line('thin', COLORS.borderSoft) },
+        });
+        row += 1;
+    } else {
+        items.forEach((item, index) => {
+            writeSummaryTableRow(ws, row, summaryBreakdownValues(item, totals.total), {
+                striped: index % 2 === 1,
+                numFmts: SUMMARY_NUM_FMTS,
+            });
+            row += 1;
+        });
+    }
+    writeSummaryTableRow(ws, row, summaryBreakdownValues({ ...totals, label: 'TOTAL' }, totals.total), {
+        total: true,
+        numFmts: SUMMARY_NUM_FMTS,
+    });
+    return row + 1;
 }
 
 function writeSummarySheet(workbook: ExcelJS.Workbook, options: EquipmentExportOptions, stats: EquipmentStats, timestamp: Date): void {
     const ws = workbook.addWorksheet('Summary', {
         properties: { tabColor: { argb: argb(COLORS.inkSoft) } },
     });
-    const LAST = 5;
-    applyColumnWidths(ws, [38, 12, 12, 18, 14]);
-    writeBanner(ws, LAST, 'EXPORT SUMMARY');
-    writeInfoStrip(ws, 3, LAST, reportStrip(
+    applyColumnWidths(ws, SUMMARY_WIDTHS);
+    writeBanner(ws, SUMMARY_LAST_COL, 'EQUIPMENT MASTERLIST SUMMARY');
+    writeInfoStrip(ws, 3, SUMMARY_LAST_COL, reportStrip(
         `Generated ${formatTimestamp(timestamp)}   •   ${exportScopeText(options)}   •   ${exportCountText(options)}`,
     ));
+    addKpiStrip(ws, 4, [
+        { from: 1, to: 2, label: 'TOTAL RECORDS', value: String(stats.total), valueColor: COLORS.text },
+        { from: 3, to: 4, label: 'EXPIRED', value: String(stats.expired), valueColor: stats.expired > 0 ? COLORS.dangerText : COLORS.textSoft },
+        { from: 5, to: 6, label: 'EXPIRING ≤ 30 DAYS', value: String(stats.expiring), valueColor: stats.expiring > 0 ? COLORS.warnText : COLORS.textSoft },
+        { from: 7, to: 8, label: 'MISSING PIC', value: String(stats.missingPic), valueColor: stats.missingPic > 0 ? COLORS.warnText : COLORS.textSoft },
+    ]);
 
-    const headers = ['Equipment Type', 'Total', 'Expired', 'Expiring ≤ 30 days', 'Missing PIC'];
     let row = 5;
-    writeSectionBar(ws, row, 1, LAST, 'BY EQUIPMENT TYPE');
+    row = writeEquipmentSummaryTable(ws, row, 'BY EQUIPMENT TYPE', 'Equipment Type', stats.byType, stats, 'No equipment records to summarise.');
     row += 1;
-    writeSummaryTableHeader(ws, row, headers);
+    row = writeEquipmentSummaryTable(ws, row, 'BY ENTITY', 'Entity', stats.byEntity, stats, 'No equipment records to summarise.');
     row += 1;
-    stats.byType.forEach((item, index) => {
-        writeSummaryTableRow(ws, row, item.label, item, { striped: index % 2 === 1 });
-        row += 1;
-    });
-    writeSummaryTableRow(ws, row, 'TOTAL', stats, { total: true });
-    row += 2;
 
-    writeSectionBar(ws, row, 1, LAST, 'BY ENTITY');
-    row += 1;
-    writeSummaryTableHeader(ws, row, ['Entity', 'Total', 'Expired', 'Expiring ≤ 30 days', 'Missing PIC']);
-    row += 1;
-    if (stats.byEntity.length === 0) {
-        mergeRow(ws, row, 1, LAST, 'No records to summarise.', {
-            height: 24,
-            fill: COLORS.zebra,
-            font: { name: FONT_NAME, size: 10, italic: true, color: { argb: argb(COLORS.muted) } },
-            alignment: { vertical: 'middle', horizontal: 'center' },
-            border: { bottom: line('thin', COLORS.borderSoft) },
-        });
-        row += 2;
-    } else {
-        stats.byEntity.forEach((item, index) => {
-            writeSummaryTableRow(ws, row, item.label, item, { striped: index % 2 === 1 });
-            row += 1;
-        });
-        writeSummaryTableRow(ws, row, 'TOTAL', stats, { total: true });
-        row += 2;
-    }
-
-    writeSectionBar(ws, row, 1, LAST, 'HOW TO READ THIS SUMMARY');
+    writeSectionBar(ws, row, 1, SUMMARY_LAST_COL, 'HOW TO READ THIS SUMMARY');
     row += 1;
     const notes: Array<[string, string]> = [
+        ['Export scope', `Selected filters: ${exportScopeText(options)}. Includes every filtered record (${exportCountText(options)}), not only the rows visible on one page.`],
         ['Expired', 'Fire Extinguisher whose Expire Date is before today.'],
-        ['Expiring ≤ 30 days', 'Fire Extinguisher due to expire today or within the next 30 days.'],
+        ['Expiring ≤ 30 days', 'Fire Extinguisher due to expire today or within the next 30 days. Both groups are listed on the "Expiry Watchlist" sheet.'],
         ['Missing PIC', 'Equipment with no PIC 1 or no PIC 2 assigned.'],
+        ['Expiry Watch Rate', '(Expired + Expiring ≤ 30 days) divided by the records for that row. Only Fire Extinguishers carry an expiry date.'],
+        ['PIC Coverage', 'Share of records that have both PIC 1 and PIC 2 assigned.'],
+        ['Data sheets', 'The "Equipment Data" sheet lists every filtered record; the "Expiry Watchlist" sheet lists expired and soon-to-expire extinguishers.'],
     ];
     notes.forEach(([label, description], index) => {
         const bg = index % 2 === 0 ? COLORS.white : COLORS.zebra;
@@ -1076,13 +1130,13 @@ function writeSummarySheet(workbook: ExcelJS.Workbook, options: EquipmentExportO
         labelCell.fill = solid(bg);
         labelCell.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
         labelCell.border = { bottom: line('thin', COLORS.borderSoft) };
-        mergeRow(ws, row, 2, LAST, description, {
+        mergeRow(ws, row, 2, SUMMARY_LAST_COL, description, {
             fill: bg,
             font: { name: FONT_NAME, size: 9.5, color: { argb: argb(COLORS.textSoft) } },
             alignment: { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true },
             border: { bottom: line('thin', COLORS.borderSoft) },
         });
-        ws.getRow(row).height = 22;
+        ws.getRow(row).height = Math.max(22, Math.ceil(description.length / 95) * 13 + 8);
         row += 1;
     });
 
@@ -1099,6 +1153,7 @@ function writeWatchlistSheet(workbook: ExcelJS.Workbook, options: EquipmentExpor
         properties: { tabColor: { argb: argb(COLORS.ember) } },
     });
     const cols: Array<{ label: string; width: number }> = [
+        { label: 'No.', width: 6 },
         { label: 'ID', width: 16 },
         { label: 'Type', width: 20 },
         { label: 'Entity', width: 30 },
@@ -1119,9 +1174,9 @@ function writeWatchlistSheet(workbook: ExcelJS.Workbook, options: EquipmentExpor
     const expiredCount = stats.watchlist.filter(item => item.days < 0).length;
     const dueSoonCount = stats.watchlist.length - expiredCount;
     addKpiStrip(ws, 4, [
-        { from: 1, to: 3, label: 'EXPIRED', value: String(expiredCount), valueColor: expiredCount > 0 ? COLORS.dangerText : COLORS.textSoft },
-        { from: 4, to: 6, label: 'EXPIRING ≤ 30 DAYS', value: String(dueSoonCount), valueColor: dueSoonCount > 0 ? COLORS.warnText : COLORS.textSoft },
-        { from: 7, to: 10, label: 'TOTAL ON WATCHLIST', value: String(stats.watchlist.length), valueColor: COLORS.text },
+        { from: 1, to: 4, label: 'EXPIRED', value: String(expiredCount), valueColor: expiredCount > 0 ? COLORS.dangerText : COLORS.textSoft },
+        { from: 5, to: 7, label: 'EXPIRING ≤ 30 DAYS', value: String(dueSoonCount), valueColor: dueSoonCount > 0 ? COLORS.warnText : COLORS.textSoft },
+        { from: 8, to: 11, label: 'TOTAL ON WATCHLIST', value: String(stats.watchlist.length), valueColor: COLORS.text },
     ]);
 
     ws.getRow(EXPORT_HEADER_ROW).height = 30;
@@ -1138,7 +1193,7 @@ function writeWatchlistSheet(workbook: ExcelJS.Workbook, options: EquipmentExpor
             font: { name: FONT_NAME, size: 10, bold: true, color: { argb: argb(COLORS.successText) } },
             alignment: { vertical: 'middle', horizontal: 'center' },
         });
-        ws.views = [{ state: 'frozen', xSplit: 1, ySplit: EXPORT_HEADER_ROW, topLeftCell: `B${EXPORT_FIRST_DATA_ROW}` }];
+        ws.views = [{ state: 'frozen', xSplit: 2, ySplit: EXPORT_HEADER_ROW, topLeftCell: `C${EXPORT_FIRST_DATA_ROW}` }];
     } else {
         const rowBorder = boxBorder(COLORS.borderSoft);
         const whiteFill = solid(COLORS.white);
@@ -1154,6 +1209,7 @@ function writeWatchlistSheet(workbook: ExcelJS.Workbook, options: EquipmentExpor
                     ? 'Expires today'
                     : `Due in ${item.days}d`;
             const values: Array<{ value: ExcelJS.CellValue; align: 'left' | 'center' | 'right'; numFmt?: string; highlight?: boolean }> = [
+                { value: index + 1, align: 'center' },
                 { value: textValue(item.row.no_id) || null, align: 'left' },
                 { value: textValue(item.row.type) || null, align: 'left' },
                 { value: textValue(item.row.entity) || null, align: 'left' },
@@ -1181,7 +1237,7 @@ function writeWatchlistSheet(workbook: ExcelJS.Workbook, options: EquipmentExpor
         });
         const lastRow = EXPORT_FIRST_DATA_ROW + stats.watchlist.length - 1;
         ws.autoFilter = `A${EXPORT_HEADER_ROW}:${colLetter(LAST)}${lastRow}`;
-        ws.views = [{ state: 'frozen', xSplit: 1, ySplit: EXPORT_HEADER_ROW, topLeftCell: `B${EXPORT_FIRST_DATA_ROW}` }];
+        ws.views = [{ state: 'frozen', xSplit: 2, ySplit: EXPORT_HEADER_ROW, topLeftCell: `C${EXPORT_FIRST_DATA_ROW}` }];
     }
 
     applyPrintSetup(ws, {
@@ -1201,8 +1257,9 @@ export function buildEquipmentExportWorkbook(options: EquipmentExportOptions): E
         timestamp,
     );
     const stats = summarizeEquipment(options.rows, timestamp);
-    writeExportDataSheet(workbook, options, stats, timestamp);
+    // Summary first so it opens as the leading sheet in the workbook.
     writeSummarySheet(workbook, options, stats, timestamp);
+    writeExportDataSheet(workbook, options, stats, timestamp);
     writeWatchlistSheet(workbook, options, stats, timestamp);
     return workbook;
 }

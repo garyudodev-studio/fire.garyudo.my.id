@@ -627,6 +627,7 @@ export default function ReportsPage() {
       capa_pic: imp?.pic_name ?? '',
       target_date: imp?.target_date ?? '',
       completion_date: imp?.completion_date ?? '',
+      photo_urls: (r.photo_url || '').split(',').map((p) => p.trim()).filter(Boolean),
     };
   }), [filteredInspections, equipmentById, improvementsMap]);
 

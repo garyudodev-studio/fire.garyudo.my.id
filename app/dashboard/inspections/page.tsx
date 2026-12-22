@@ -423,6 +423,7 @@ export default function InspectionsPage() {
       capa_status: imp?.status ?? '',
       remarks: item.remarks ?? '',
       action_taken: imp?.action_taken ?? item.action_taken ?? '',
+      photo_urls: (item.photo_url || '').split(',').map((p) => p.trim()).filter(Boolean),
     };
   }), [filteredInspections, equipmentById, improvementsMap]);
 

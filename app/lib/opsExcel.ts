@@ -23,6 +23,18 @@ import {
   writeSectionBar,
   type KpiBlock,
 } from './equipmentExcel';
+import {
+  EMPTY_PHOTO_ASSETS,
+  collectPhotoUrls,
+  createPhotoResolver,
+  loadPhotoAssets,
+  placePhoto,
+  rowPhotoUrls,
+  type ExcelPhotoAssetMap,
+  type PhotoBox,
+  type PhotoPlacement,
+  type PhotoResolver,
+} from './excelPhotos';
 
 /**
  * ExcelJS workbooks for the staff inspection/report pages (Inspections,
@@ -66,12 +78,22 @@ type ExportKpi = {
 type ExportColumn<T> = {
   header: string;
   width: number;
-  value: (row: T) => ExcelJS.CellValue;
+  value: (row: T, index: number) => ExcelJS.CellValue;
   align?: 'left' | 'center' | 'right';
   numFmt?: string;
   wrap?: boolean;
   bold?: boolean;
   tone?: (row: T) => Tone | null | undefined;
+};
+
+type DataPhotoColumn<T> = {
+  column: number;
+  box: PhotoBox;
+  minRowHeight: number;
+  url: (row: T) => string | null;
+  emptyText: string;
+  unavailableText: string;
+  resolve: PhotoResolver;
 };
 
 /* ------------------------------------------------------------------ */
@@ -145,7 +167,11 @@ function scopeText(filters?: readonly ExportFilter[]): string {
     : 'All records';
 }
 
-function countText(count: number, totalRecords?: number, noun = 'record'): string {
+function countText(count: number, totalRecords?: number | string, noun = 'record'): string {
+  if (typeof totalRecords === 'string') {
+    noun = totalRecords;
+    totalRecords = undefined;
+  }
   const label = `${count} ${noun}${count === 1 ? '' : 's'}`;
   if (totalRecords !== undefined && totalRecords > count) {
     return `${count} of ${totalRecords} ${noun}${totalRecords === 1 ? '' : 's'}`;
@@ -214,6 +240,7 @@ type DataSheetOptions<T> = {
   rows: readonly T[];
   emptyMessage: string;
   emptyTone?: 'success' | 'neutral';
+  photo?: DataPhotoColumn<T>;
   headerLeft: string;
   headerRight: string;
   footerLeft: string;
@@ -267,7 +294,7 @@ function writeDataSheet<T>(workbook: ExcelJS.Workbook, options: DataSheetOptions
       let lines = 1;
       columns.forEach((col, colIdx) => {
         const cell = ws.getCell(r, colIdx + 1);
-        const value = col.value(row);
+        const value = col.value(row, rowIndex);
         cell.value = value;
         cell.fill = fill;
         cell.border = rowBorder;
@@ -285,24 +312,43 @@ function writeDataSheet<T>(workbook: ExcelJS.Workbook, options: DataSheetOptions
         if (col.numFmt && (typeof value === 'number' || value instanceof Date)) {
           cell.numFmt = col.numFmt;
         }
-        if (col.wrap && typeof value === 'string') {
-          const approxChars = Math.max(8, Math.floor(col.width * 1.05));
-          lines = Math.max(lines, Math.min(5, Math.ceil(value.length / approxChars)));
-        }
         const tone = col.tone?.(row) ?? null;
         if (tone) {
           const style = toneStyle(tone);
           cell.fill = solid(style.fill);
           cell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: argb(style.text) } };
+        } else if (col.wrap && typeof value === 'string') {
+          const approxChars = Math.max(8, Math.floor(col.width * 1.05));
+          lines = Math.max(lines, Math.min(6, Math.ceil(value.length / approxChars)));
         }
       });
-      ws.getRow(r).height = Math.max(20, lines * 14 + 6);
+
+      let height = Math.max(20, lines * 13 + 7);
+      let placement: PhotoPlacement | null = null;
+      if (options.photo) {
+        const photoCell = ws.getCell(r, options.photo.column);
+        const url = options.photo.url(row);
+        placement = url ? options.photo.resolve(url, options.photo.box) : null;
+        if (placement) {
+          height = Math.max(height, options.photo.minRowHeight);
+          photoCell.alignment = { vertical: 'middle', horizontal: 'center' };
+        } else {
+          photoCell.value = url ? options.photo.unavailableText : options.photo.emptyText;
+          photoCell.font = { name: FONT_NAME, size: 9, italic: true, color: { argb: argb(COLORS.muted) } };
+          photoCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+        }
+      }
+
+      ws.getRow(r).height = height;
+      if (options.photo && placement) {
+        placePhoto(ws, placement, options.photo.column, r, columns[options.photo.column - 1].width, height);
+      }
     });
     const lastRow = FIRST_DATA_ROW + rows.length - 1;
     ws.autoFilter = `A${HEADER_ROW}:${colLetter(LAST)}${lastRow}`;
   }
 
-  ws.views = [{ state: 'frozen', xSplit: 1, ySplit: HEADER_ROW, topLeftCell: `B${FIRST_DATA_ROW}` }];
+  ws.views = [{ state: 'frozen', xSplit: 2, ySplit: HEADER_ROW, topLeftCell: `C${FIRST_DATA_ROW}` }];
   applyPrintSetup(ws, {
     printTitlesRow: `${HEADER_ROW}:${HEADER_ROW}`,
     headerLeft: options.headerLeft,
@@ -341,6 +387,20 @@ function finishSummarySheet(ws: ExcelJS.Worksheet, options: SummarySheetOptions)
     headerRight: options.headerRight,
     footerLeft: options.footerLeft,
   });
+}
+
+function writeKpiRow(ws: ExcelJS.Worksheet, row: number, kpis: readonly ExportKpi[]): void {
+  addKpiStrip(
+    ws,
+    row,
+    kpis.map((kpi) => ({
+      from: kpi.from,
+      to: kpi.to,
+      label: kpi.label,
+      value: kpi.value,
+      valueColor: kpiColor(kpi.tone),
+    })),
+  );
 }
 
 function writeSummaryHeader(ws: ExcelJS.Worksheet, row: number, labels: readonly string[]): void {
@@ -419,7 +479,7 @@ function writeSummaryNotes(ws: ExcelJS.Worksheet, startRow: number, lastCol: num
       alignment: { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true },
       border: { bottom: line('thin', COLORS.borderSoft) },
     });
-    ws.getRow(row).height = 22;
+    ws.getRow(row).height = Math.max(22, Math.ceil(description.length / 88) * 13 + 8);
     row += 1;
   });
   return row;
@@ -430,23 +490,24 @@ function writeSummaryNotes(ws: ExcelJS.Worksheet, startRow: number, lastCol: num
 /* ------------------------------------------------------------------ */
 
 const UNINSPECTED_COLUMNS: readonly ExportColumn<UninspectedEquipmentExportRow>[] = [
+  { header: 'No.', width: 6, value: (_row, index) => index + 1, align: 'center' },
   { header: 'Equipment ID', width: 16, value: (row) => textOrNull(row.no_id), bold: true },
-  { header: 'Type', width: 20, value: (row) => textOrNull(row.type) },
-  { header: 'Entity', width: 26, value: (row) => textOrNull(row.entity) },
-  { header: 'Facility', width: 18, value: (row) => textOrNull(row.facility) },
-  { header: 'Area', width: 18, value: (row) => textOrNull(row.area) },
-  { header: 'Location', width: 24, value: (row) => textOrNull(row.location) },
-  { header: 'PIC 1', width: 22, value: (row) => textOrNull(row.pic_1) },
-  { header: 'PIC 2', width: 22, value: (row) => textOrNull(row.pic_2) },
+  { header: 'Type', width: 19, value: (row) => textOrNull(row.type) },
+  { header: 'Entity', width: 22, value: (row) => textOrNull(row.entity), wrap: true },
+  { header: 'Facility', width: 18, value: (row) => textOrNull(row.facility), wrap: true },
+  { header: 'Area', width: 16, value: (row) => textOrNull(row.area), wrap: true },
+  { header: 'Location', width: 24, value: (row) => textOrNull(row.location), wrap: true },
+  { header: 'PIC 1', width: 18, value: (row) => textOrNull(row.pic_1) },
+  { header: 'PIC 2', width: 18, value: (row) => textOrNull(row.pic_2) },
 ];
 
 function uninspectedKpis(rows: readonly UninspectedEquipmentExportRow[]): ExportKpi[] {
   const missingPic1 = rows.filter((row) => !textOrNull(row.pic_1)).length;
   const missingPic2 = rows.filter((row) => !textOrNull(row.pic_2)).length;
   return [
-    { from: 1, to: 2, label: 'NOT INSPECTED', value: String(rows.length), tone: rows.length > 0 ? 'warn' : 'success' },
-    { from: 3, to: 5, label: 'MISSING PIC 1', value: String(missingPic1), tone: missingPic1 > 0 ? 'warn' : 'soft' },
-    { from: 6, to: 8, label: 'MISSING PIC 2', value: String(missingPic2), tone: missingPic2 > 0 ? 'warn' : 'soft' },
+    { from: 1, to: 3, label: 'NOT INSPECTED', value: String(rows.length), tone: rows.length > 0 ? 'warn' : 'success' },
+    { from: 4, to: 6, label: 'MISSING PIC 1', value: String(missingPic1), tone: missingPic1 > 0 ? 'warn' : 'soft' },
+    { from: 7, to: 9, label: 'MISSING PIC 2', value: String(missingPic2), tone: missingPic2 > 0 ? 'warn' : 'soft' },
   ];
 }
 
@@ -496,6 +557,7 @@ export type InspectionLogExportRow = {
   capa_status: string;
   remarks: string;
   action_taken: string;
+  photo_urls?: readonly string[];
 };
 
 export type InspectionLogsExportOptions = {
@@ -505,19 +567,29 @@ export type InspectionLogsExportOptions = {
   totalRecords?: number;
   totalMasterlist?: number;
   generatedAt?: Date;
+  photoAssets?: ExcelPhotoAssetMap;
+  onPhotoProgress?: (completed: number, total: number) => void;
 };
 
+const THUMBNAIL_BOX: PhotoBox = { width: 104, height: 68 };
+const EVIDENCE_BOX: PhotoBox = { width: 190, height: 128 };
+const THUMBNAIL_MIN_ROW_HEIGHT = 60; // points; fits a 68px thumbnail with padding
+const EVIDENCE_ROW_HEIGHT = 104; // points; fits a 128px photo with padding
+
+const LOG_PHOTO_COL = 16;
+
 const LOG_COLUMNS: readonly ExportColumn<InspectionLogExportRow>[] = [
+  { header: 'No.', width: 6, value: (_row, index) => index + 1, align: 'center' },
   { header: 'Equipment ID', width: 16, value: (row) => textOrNull(row.no_id), bold: true },
-  { header: 'Type', width: 20, value: (row) => textOrNull(row.type) },
-  { header: 'Entity', width: 26, value: (row) => textOrNull(row.entity) },
-  { header: 'Facility', width: 18, value: (row) => textOrNull(row.facility) },
-  { header: 'Area', width: 18, value: (row) => textOrNull(row.area) },
-  { header: 'Location', width: 24, value: (row) => textOrNull(row.location) },
-  { header: 'Inspection Date', width: 14, value: (row) => dateCellValue(row.inspection_date), align: 'center', numFmt: 'yyyy-mm-dd' },
-  { header: 'Week', width: 10, value: (row) => textOrNull(row.week), align: 'center' },
-  { header: 'Month / Year', width: 12, value: (row) => textOrNull(row.month_year), align: 'center' },
-  { header: 'Inspector', width: 22, value: (row) => textOrNull(row.inspector_name) },
+  { header: 'Type', width: 19, value: (row) => textOrNull(row.type) },
+  { header: 'Entity', width: 22, value: (row) => textOrNull(row.entity), wrap: true },
+  { header: 'Facility', width: 18, value: (row) => textOrNull(row.facility), wrap: true },
+  { header: 'Area', width: 16, value: (row) => textOrNull(row.area), wrap: true },
+  { header: 'Location', width: 22, value: (row) => textOrNull(row.location), wrap: true },
+  { header: 'Inspection Date', width: 13, value: (row) => dateCellValue(row.inspection_date), align: 'center', numFmt: 'yyyy-mm-dd' },
+  { header: 'Week', width: 9, value: (row) => textOrNull(row.week), align: 'center' },
+  { header: 'Month / Year', width: 11, value: (row) => textOrNull(row.month_year), align: 'center' },
+  { header: 'Inspector', width: 19, value: (row) => textOrNull(row.inspector_name) },
   {
     header: 'Result',
     width: 18,
@@ -527,32 +599,82 @@ const LOG_COLUMNS: readonly ExportColumn<InspectionLogExportRow>[] = [
   },
   {
     header: 'CAPA Status',
-    width: 14,
+    width: 13,
     value: (row) => textOrNull(capaLabel(row.capa_status)),
     align: 'center',
     bold: true,
     tone: (row) => capaTone(row.capa_status),
   },
-  { header: 'Remarks', width: 36, value: (row) => textOrNull(row.remarks), wrap: true },
-  { header: 'Action Taken', width: 32, value: (row) => textOrNull(row.action_taken), wrap: true },
+  { header: 'Remarks', width: 30, value: (row) => textOrNull(row.remarks), wrap: true },
+  { header: 'Action Taken', width: 28, value: (row) => textOrNull(row.action_taken), wrap: true },
+  { header: 'Photo', width: 19, value: () => null, align: 'center' },
 ];
 
-type TypeSummary = { label: string; total: number; pass: number; attention: number };
+type LogBreakdown = { label: string; total: number; pass: number; attention: number; photos: number; openCapa: number };
 
-function summarizeLogs(rows: readonly InspectionLogExportRow[]) {
-  const byType = new Map<string, TypeSummary>();
-  const byEntity = new Map<string, TypeSummary>();
-  const add = (map: Map<string, TypeSummary>, label: string, pass: boolean) => {
-    const entry = map.get(label) ?? { label, total: 0, pass: 0, attention: 0 };
+type LogTotals = { total: number; pass: number; attention: number; photos: number; openCapa: number };
+
+type LogStats = {
+  total: number;
+  pass: number;
+  attention: number;
+  open: number;
+  inProgress: number;
+  resolved: number;
+  unsafe: number;
+  photos: number;
+  withPhotos: number;
+  byType: LogBreakdown[];
+  byEntity: LogBreakdown[];
+  totals: LogTotals;
+};
+
+function isOpenCapaRow(row: { result: string; capa_status: string }): boolean {
+  if (isPassResult(row.result)) return false;
+  const status = capaLabel(row.capa_status);
+  return status === '' || status === 'OPEN';
+}
+
+function summarizeLogs(rows: readonly InspectionLogExportRow[]): LogStats {
+  const byType = new Map<string, LogBreakdown>();
+  const byEntity = new Map<string, LogBreakdown>();
+  const add = (map: Map<string, LogBreakdown>, label: string, row: InspectionLogExportRow, pass: boolean, photoCount: number) => {
+    const entry = map.get(label) ?? { label, total: 0, pass: 0, attention: 0, photos: 0, openCapa: 0 };
     entry.total += 1;
-    if (pass) entry.pass += 1;
-    else entry.attention += 1;
+    if (pass) {
+      entry.pass += 1;
+    } else {
+      entry.attention += 1;
+      if (isOpenCapaRow(row)) entry.openCapa += 1;
+    }
+    entry.photos += photoCount;
     map.set(label, entry);
   };
+
+  let pass = 0;
+  let attention = 0;
+  let open = 0;
+  let inProgress = 0;
+  let resolved = 0;
+  let photos = 0;
+  let withPhotos = 0;
+
   rows.forEach((row) => {
-    const pass = isPassResult(row.result);
-    add(byType, textOrNull(row.type) || 'Unspecified', pass);
-    add(byEntity, textOrNull(row.entity) || '—', pass);
+    const passRow = isPassResult(row.result);
+    const photoCount = rowPhotoUrls(row).length;
+    if (passRow) {
+      pass += 1;
+    } else {
+      attention += 1;
+      const status = capaLabel(row.capa_status);
+      if (status === '' || status === 'OPEN') open += 1;
+      else if (status === 'IN PROGRESS') inProgress += 1;
+      else if (status === 'RESOLVED') resolved += 1;
+    }
+    photos += photoCount;
+    if (photoCount > 0) withPhotos += 1;
+    add(byType, textOrNull(row.type) || 'Unspecified', row, passRow, photoCount);
+    add(byEntity, textOrNull(row.entity) || '—', row, passRow, photoCount);
   });
 
   const typeOrder = uniqueInOrder(Array.from(byType.keys()), EQUIPMENT_TYPE_ORDER);
@@ -560,22 +682,87 @@ function summarizeLogs(rows: readonly InspectionLogExportRow[]) {
   const entities = Array.from(byEntity.values()).sort(
     (a, b) => b.total - a.total || a.label.localeCompare(b.label),
   );
-
   const total = rows.length;
-  const pass = rows.filter((row) => isPassResult(row.result)).length;
-  const attention = total - pass;
-  const open = rows.filter((row) => capaLabel(row.capa_status) === 'OPEN').length;
-  const inProgress = rows.filter((row) => capaLabel(row.capa_status) === 'IN PROGRESS').length;
-  const resolved = rows.filter((row) => capaLabel(row.capa_status) === 'RESOLVED').length;
-  const unsafe = open + inProgress + resolved;
 
-  return { total, pass, attention, open, inProgress, resolved, unsafe, byType: orderedTypes, byEntity: entities };
+  return {
+    total,
+    pass,
+    attention,
+    open,
+    inProgress,
+    resolved,
+    unsafe: attention,
+    photos,
+    withPhotos,
+    byType: orderedTypes,
+    byEntity: entities,
+    totals: { total, pass, attention, photos, openCapa: open },
+  };
+}
+
+function photoKpiForRows(
+  rows: readonly { photo_urls?: readonly string[] }[],
+  assets: ExcelPhotoAssetMap,
+): { value: string; tone: KpiTone } {
+  const total = rows.reduce((sum, row) => sum + rowPhotoUrls(row).length, 0);
+  const loaded = rows.reduce(
+    (sum, row) => sum + rowPhotoUrls(row).filter((url) => !!assets.get(url)?.dataUrl).length,
+    0,
+  );
+  const missing = total - loaded;
+  return {
+    value: total === 0 ? '0' : missing > 0 ? `${loaded} of ${total}` : String(loaded),
+    tone: missing > 0 ? 'warn' : 'default',
+  };
+}
+
+function writeInspectionBreakdownTable(
+  ws: ExcelJS.Worksheet,
+  row: number,
+  sectionTitle: string,
+  firstHeader: string,
+  items: readonly LogBreakdown[],
+  totals: LogTotals,
+  emptyMessage: string,
+): number {
+  const numFmts = [undefined, undefined, undefined, undefined, '0%', '0%', undefined, undefined];
+  const values = (label: string, item: LogTotals & { pass?: number; attention?: number; openCapa?: number }): Array<string | number> => [
+    label,
+    item.total,
+    item.pass ?? 0,
+    item.attention ?? 0,
+    item.total > 0 ? (item.pass ?? 0) / item.total : 0,
+    totals.total > 0 ? item.total / totals.total : 0,
+    item.photos,
+    item.openCapa ?? 0,
+  ];
+  writeSectionBar(ws, row, 1, 8, sectionTitle);
+  row += 1;
+  writeSummaryHeader(ws, row, [firstHeader, 'Inspections', 'PASS', 'Needs Attention', 'Pass Rate', 'Share of Total', 'Photos', 'Open CAPA']);
+  row += 1;
+  if (items.length === 0) {
+    mergeRow(ws, row, 1, 8, emptyMessage, {
+      height: 22,
+      fill: COLORS.zebra,
+      font: { name: FONT_NAME, size: 9.5, italic: true, color: { argb: argb(COLORS.muted) } },
+      alignment: { vertical: 'middle', horizontal: 'center' },
+      border: { bottom: line('thin', COLORS.borderSoft) },
+    });
+    row += 1;
+  } else {
+    items.forEach((item, index) => {
+      writeSummaryRow(ws, row, values(item.label, item), { striped: index % 2 === 1, numFmts });
+      row += 1;
+    });
+  }
+  writeSummaryRow(ws, row, values('TOTAL', totals), { total: true, numFmts });
+  return row + 1;
 }
 
 function writeLogSummarySheet(
   workbook: ExcelJS.Workbook,
   options: InspectionLogsExportOptions,
-  stats: ReturnType<typeof summarizeLogs>,
+  stats: LogStats,
   timestamp: Date,
 ): void {
   const summaryOptions: SummarySheetOptions = {
@@ -583,48 +770,25 @@ function writeLogSummarySheet(
     tabColor: COLORS.inkSoft,
     title: 'INSPECTION LOGS SUMMARY',
     scopeLine: `Generated ${formatTimestamp(timestamp)}   •   ${scopeText(options.filters)}   •   ${countText(options.rows.length, options.totalRecords)}`,
-    widths: [32, 14, 14, 18, 13, 13],
+    widths: [27, 13, 12, 15, 12, 13, 13, 13],
     headerLeft: 'Equipment Inspection Logs',
-    headerRight: 'Summary',
+    headerRight: `Summary  •  ${formatDateShort(timestamp)}`,
     footerLeft: 'Fire Safety System Hub  •  Inspection logs summary',
     timestamp,
   };
-  const { ws, lastCol, startRow } = startSummarySheet(workbook, summaryOptions);
+  const { ws, startRow } = startSummarySheet(workbook, summaryOptions);
+  writeKpiRow(ws, 4, [
+    { from: 1, to: 2, label: 'TOTAL INSPECTIONS', value: String(stats.total), tone: stats.total > 0 ? 'default' : 'soft' },
+    { from: 3, to: 4, label: 'PASS', value: String(stats.pass), tone: stats.pass > 0 ? 'success' : 'soft' },
+    { from: 5, to: 6, label: 'NEEDS ATTENTION', value: String(stats.attention), tone: stats.attention > 0 ? 'danger' : 'soft' },
+    { from: 7, to: 8, label: 'TOTAL PHOTOS', value: String(stats.photos), tone: 'default' },
+  ]);
   let row = startRow;
 
-  writeSectionBar(ws, row, 1, lastCol, 'BY EQUIPMENT TYPE');
+  row = writeInspectionBreakdownTable(ws, row, 'BY EQUIPMENT TYPE', 'Equipment Type', stats.byType, stats.totals, 'No inspection records to summarise.');
   row += 1;
-  writeSummaryHeader(ws, row, ['Equipment Type', 'Inspections', 'PASS', 'Needs Attention', 'Pass Rate', 'Share of Total']);
-  row += 1;
-  if (stats.byType.length === 0) {
-    mergeRow(ws, row, 1, lastCol, 'No inspection records to summarise.', {
-      height: 24,
-      fill: COLORS.zebra,
-      font: { name: FONT_NAME, size: 10, italic: true, color: { argb: argb(COLORS.muted) } },
-      alignment: { vertical: 'middle', horizontal: 'center' },
-      border: { bottom: line('thin', COLORS.borderSoft) },
-    });
-    row += 1;
-  } else {
-    stats.byType.forEach((item, index) => {
-      writeSummaryRow(
-        ws,
-        row,
-        [item.label, item.total, item.pass, item.attention, item.pass / item.total, item.total / stats.total],
-        { striped: index % 2 === 1, numFmts: [undefined, undefined, undefined, undefined, '0%', '0%'] },
-      );
-      row += 1;
-    });
-  }
-  writeSummaryRow(
-    ws,
-    row,
-    ['TOTAL', stats.total, stats.pass, stats.attention, stats.total > 0 ? stats.pass / stats.total : 0, stats.total > 0 ? 1 : 0],
-    { total: true, numFmts: [undefined, undefined, undefined, undefined, '0%', '0%'] },
-  );
-  row += 2;
 
-  writeSectionBar(ws, row, 1, lastCol, 'BY CAPA STATUS  —  NEEDS ATTENTION INSPECTIONS');
+  writeSectionBar(ws, row, 1, 8, 'BY CAPA STATUS  —  NEEDS ATTENTION INSPECTIONS');
   row += 1;
   writeSummaryHeader(ws, row, ['Unsafe Inspections', 'OPEN', 'IN PROGRESS', 'RESOLVED', 'Total Unsafe', 'Resolution Rate']);
   row += 1;
@@ -643,72 +807,47 @@ function writeLogSummarySheet(
   );
   row += 2;
 
-  writeSectionBar(ws, row, 1, lastCol, 'BY ENTITY');
-  row += 1;
-  writeSummaryHeader(ws, row, ['Entity', 'Inspections', 'PASS', 'Needs Attention', 'Pass Rate', 'Share of Total']);
-  row += 1;
-  if (stats.byEntity.length === 0) {
-    mergeRow(ws, row, 1, lastCol, 'No entity data to summarise.', {
-      height: 24,
-      fill: COLORS.zebra,
-      font: { name: FONT_NAME, size: 10, italic: true, color: { argb: argb(COLORS.muted) } },
-      alignment: { vertical: 'middle', horizontal: 'center' },
-      border: { bottom: line('thin', COLORS.borderSoft) },
-    });
-    row += 1;
-  } else {
-    stats.byEntity.forEach((item, index) => {
-      writeSummaryRow(
-        ws,
-        row,
-        [item.label, item.total, item.pass, item.attention, item.pass / item.total, item.total / stats.total],
-        { striped: index % 2 === 1, numFmts: [undefined, undefined, undefined, undefined, '0%', '0%'] },
-      );
-      row += 1;
-    });
-    writeSummaryRow(
-      ws,
-      row,
-      ['TOTAL', stats.total, stats.pass, stats.attention, stats.total > 0 ? stats.pass / stats.total : 0, stats.total > 0 ? 1 : 0],
-      { total: true, numFmts: [undefined, undefined, undefined, undefined, '0%', '0%'] },
-    );
-    row += 1;
-  }
+  row = writeInspectionBreakdownTable(ws, row, 'BY ENTITY', 'Entity', stats.byEntity, stats.totals, 'No entity data to summarise.');
   row += 1;
 
-  writeSectionBar(ws, row, 1, lastCol, 'HOW TO READ THIS SUMMARY');
+  writeSectionBar(ws, row, 1, 8, 'HOW TO READ THIS SUMMARY');
   row += 1;
-  writeSummaryNotes(ws, row, lastCol, [
-    ['Result', 'PASS means the checklist passed; NEEDS ATTENTION means at least one answer failed or a CAPA record exists.'],
-    ['CAPA Status', 'OPEN needs action, IN PROGRESS is being fixed, RESOLVED is verified as fixed. Blank for PASS results.'],
-    ['Uninspected Equipment', 'Masterlist equipment in scope that has no inspection record for the selected period.'],
+  writeSummaryNotes(ws, row, 8, [
+    [
+      'Export scope',
+      `Selected filters: ${scopeText(options.filters)}. Includes every filtered record (${countText(options.rows.length, options.totalRecords)}), not only the rows visible on one page.`,
+    ],
+    ['Result', 'PASS means the inspection checklist passed. PASS · REFILL marks a pass where the unit was not due for refill. NEEDS ATTENTION means at least one check failed.'],
+    ['CAPA Status', 'OPEN needs action, IN PROGRESS is being fixed, RESOLVED is verified as fixed. Blank means no CAPA (improvement) record has been raised yet. Open CAPA counts needs-attention records with status OPEN or no CAPA record.'],
+    ['Photos', stats.photos > 0
+      ? `Photo column shows the first attached photo for each record. The "Photo Evidence" sheet lists all ${countText(stats.photos, 'attached photo')}. Photos are embedded as JPEG copies of the original uploads.`
+      : 'No inspection photos are attached to the records in this view.'],
+    ['Uninspected Equipment', 'The "Uninspected Equipment" sheet lists masterlist equipment in scope that has no inspection record for the selected period.'],
   ]);
 
   finishSummarySheet(ws, summaryOptions);
 }
 
-export function buildInspectionLogsWorkbook(options: InspectionLogsExportOptions): ExcelJS.Workbook {
-  const timestamp = options.generatedAt ?? new Date();
-  const workbook = createWorkbook(
-    'Equipment Inspection Logs Export',
-    'Equipment Inspection Logs',
-    'Export of the filtered fire safety equipment inspection logs and uninspected equipment.',
-    timestamp,
-  );
-  const stats = summarizeLogs(options.rows);
-  const scopeLine = `Exported ${formatTimestamp(timestamp)}   •   ${scopeText(options.filters)}   •   ${countText(options.rows.length, options.totalRecords)}`;
-
+function writeInspectionLogsDataSheet(
+  workbook: ExcelJS.Workbook,
+  options: InspectionLogsExportOptions,
+  stats: LogStats,
+  timestamp: Date,
+  photoAssets: ExcelPhotoAssetMap,
+  resolvePhoto: PhotoResolver,
+): void {
+  const photoKpi = photoKpiForRows(options.rows, photoAssets);
   writeDataSheet(workbook, {
     sheetName: 'Inspection Logs',
     tabColor: COLORS.ember,
     title: 'EQUIPMENT INSPECTION LOGS',
-    scopeLine,
+    scopeLine: `Exported ${formatTimestamp(timestamp)}   •   ${scopeText(options.filters)}   •   ${countText(options.rows.length, options.totalRecords)}`,
     kpis: [
-      { from: 1, to: 3, label: 'TOTAL INSPECTIONS', value: String(stats.total), tone: 'default' },
-      { from: 4, to: 6, label: 'PASS', value: String(stats.pass), tone: stats.pass > 0 ? 'success' : 'soft' },
-      { from: 7, to: 9, label: 'NEEDS ATTENTION', value: String(stats.attention), tone: stats.attention > 0 ? 'danger' : 'soft' },
-      { from: 10, to: 12, label: 'OPEN CAPA', value: String(stats.open), tone: stats.open > 0 ? 'danger' : 'soft' },
-      { from: 13, to: 14, label: 'RESOLVED CAPA', value: String(stats.resolved), tone: stats.resolved > 0 ? 'success' : 'soft' },
+      { from: 1, to: 4, label: 'TOTAL INSPECTIONS', value: String(stats.total), tone: 'default' },
+      { from: 5, to: 7, label: 'PASS', value: String(stats.pass), tone: stats.pass > 0 ? 'success' : 'soft' },
+      { from: 8, to: 10, label: 'NEEDS ATTENTION', value: String(stats.attention), tone: stats.attention > 0 ? 'danger' : 'soft' },
+      { from: 11, to: 13, label: 'OPEN CAPA', value: String(stats.open), tone: stats.open > 0 ? 'danger' : 'soft' },
+      { from: 14, to: 16, label: 'PHOTOS EMBEDDED', value: photoKpi.value, tone: photoKpi.tone },
     ],
     columns: LOG_COLUMNS,
     rows: options.rows,
@@ -717,8 +856,172 @@ export function buildInspectionLogsWorkbook(options: InspectionLogsExportOptions
     headerRight: `Inspection logs  •  ${formatDateShort(timestamp)}`,
     footerLeft: 'Fire Safety System Hub  •  Inspection logs export',
     timestamp,
+    photo: {
+      column: LOG_PHOTO_COL,
+      box: THUMBNAIL_BOX,
+      minRowHeight: THUMBNAIL_MIN_ROW_HEIGHT,
+      url: (row) => rowPhotoUrls(row)[0] ?? null,
+      emptyText: 'No photo',
+      unavailableText: 'Photo unavailable',
+      resolve: resolvePhoto,
+    },
   });
+}
 
+/* ------------------------------------------------------------------ */
+/*  Photo Evidence sheet (shared by inspection logs + report)          */
+/* ------------------------------------------------------------------ */
+
+const EVIDENCE_PHOTO_COL = 12;
+
+type PhotoEvidenceRow = {
+  no: number;
+  equipment_no_id: string;
+  equipment_type: string;
+  inspection_date: string;
+  week: string;
+  result: string;
+  is_pass: boolean;
+  capa_status: string;
+  inspector_name: string;
+  entity: string;
+  facility: string;
+  photoIndex: number;
+  photoCount: number;
+  url: string;
+};
+
+const EVIDENCE_COLUMNS: readonly ExportColumn<PhotoEvidenceRow>[] = [
+  { header: 'No.', width: 6, value: (row) => row.no, align: 'center' },
+  { header: 'Equipment ID', width: 16, value: (row) => textOrNull(row.equipment_no_id), bold: true },
+  { header: 'Type', width: 19, value: (row) => textOrNull(row.equipment_type) },
+  { header: 'Inspection Date', width: 13, value: (row) => dateCellValue(row.inspection_date), align: 'center', numFmt: 'yyyy-mm-dd' },
+  { header: 'Week', width: 9, value: (row) => textOrNull(row.week), align: 'center' },
+  {
+    header: 'Result',
+    width: 18,
+    value: (row) => textOrNull(row.result),
+    bold: true,
+    tone: (row) => (row.is_pass ? 'success' : 'danger'),
+  },
+  {
+    header: 'CAPA Status',
+    width: 13,
+    value: (row) => textOrNull(capaLabel(row.capa_status)),
+    align: 'center',
+    bold: true,
+    tone: (row) => capaTone(row.capa_status),
+  },
+  { header: 'Inspector', width: 19, value: (row) => textOrNull(row.inspector_name) },
+  { header: 'Entity', width: 22, value: (row) => textOrNull(row.entity), wrap: true },
+  { header: 'Facility', width: 18, value: (row) => textOrNull(row.facility), wrap: true },
+  {
+    header: 'Photo #',
+    width: 10,
+    value: (row) => (row.photoCount > 1 ? `${row.photoIndex} of ${row.photoCount}` : '1'),
+    align: 'center',
+  },
+  { header: 'Photo', width: 29, value: () => null },
+];
+
+function buildEvidenceRows(rows: readonly InspectionLogExportRow[]): PhotoEvidenceRow[] {
+  const evidence: PhotoEvidenceRow[] = [];
+  rows.forEach((row) => {
+    const urls = rowPhotoUrls(row);
+    urls.forEach((url, index) => {
+      evidence.push({
+        no: evidence.length + 1,
+        equipment_no_id: row.no_id,
+        equipment_type: row.type,
+        inspection_date: row.inspection_date,
+        week: row.week,
+        result: row.result,
+        is_pass: isPassResult(row.result),
+        capa_status: row.capa_status,
+        inspector_name: row.inspector_name,
+        entity: row.entity,
+        facility: row.facility,
+        photoIndex: index + 1,
+        photoCount: urls.length,
+        url,
+      });
+    });
+  });
+  return evidence;
+}
+
+function writePhotoEvidenceSheet(
+  workbook: ExcelJS.Workbook,
+  rows: readonly InspectionLogExportRow[],
+  photoAssets: ExcelPhotoAssetMap,
+  resolvePhoto: PhotoResolver,
+  timestamp: Date,
+  context: { headerLeft: string; footerLeft: string; scope?: string },
+): void {
+  const evidenceRows = buildEvidenceRows(rows);
+  const inspectionsWithPhotos = rows.filter((row) => rowPhotoUrls(row).length > 0).length;
+  const loadedCount = evidenceRows.filter((row) => !!photoAssets.get(row.url)?.dataUrl).length;
+  const unavailableCount = evidenceRows.length - loadedCount;
+  const scopeLine = `Exported ${formatTimestamp(timestamp)}   •   ${countText(evidenceRows.length, 'photo')} from ${countText(inspectionsWithPhotos, 'inspection')}   •   ${loadedCount} embedded, ${unavailableCount} unavailable${context.scope ? `   •   ${context.scope}` : ''}`;
+
+  writeDataSheet(workbook, {
+    sheetName: 'Photo Evidence',
+    tabColor: COLORS.inkSoft,
+    title: 'PHOTO EVIDENCE  —  INSPECTION PHOTOS',
+    scopeLine,
+    kpis: [
+      { from: 1, to: 3, label: 'PHOTOS', value: String(evidenceRows.length), tone: 'default' },
+      {
+        from: 4,
+        to: 6,
+        label: 'EMBEDDED',
+        value: String(loadedCount),
+        tone: loadedCount > 0 ? (unavailableCount > 0 ? 'warn' : 'success') : 'soft',
+      },
+      { from: 7, to: 9, label: 'INSPECTIONS WITH PHOTOS', value: String(inspectionsWithPhotos), tone: 'default' },
+      { from: 10, to: 12, label: 'UNAVAILABLE', value: String(unavailableCount), tone: unavailableCount > 0 ? 'danger' : 'soft' },
+    ],
+    columns: EVIDENCE_COLUMNS,
+    rows: evidenceRows,
+    emptyMessage: 'No inspection photos are attached to these records.',
+    headerLeft: context.headerLeft,
+    headerRight: `Photo Evidence  •  ${formatDateShort(timestamp)}`,
+    footerLeft: context.footerLeft,
+    timestamp,
+    photo: {
+      column: EVIDENCE_PHOTO_COL,
+      box: EVIDENCE_BOX,
+      minRowHeight: EVIDENCE_ROW_HEIGHT,
+      url: (row) => row.url,
+      emptyText: 'No photo',
+      unavailableText: 'Could not be loaded',
+      resolve: resolvePhoto,
+    },
+  });
+}
+
+export function buildInspectionLogsWorkbook(options: InspectionLogsExportOptions): ExcelJS.Workbook {
+  const timestamp = options.generatedAt ?? new Date();
+  const photoAssets = options.photoAssets ?? EMPTY_PHOTO_ASSETS;
+  const workbook = createWorkbook(
+    'Equipment Inspection Logs Export',
+    'Equipment Inspection Logs',
+    'Export of the filtered fire safety equipment inspection logs and uninspected equipment.',
+    timestamp,
+  );
+  const stats = summarizeLogs(options.rows);
+  const resolvePhoto = createPhotoResolver(workbook, photoAssets);
+
+  // Summary first so it opens as the leading sheet in the workbook.
+  writeLogSummarySheet(workbook, options, stats, timestamp);
+  writeInspectionLogsDataSheet(workbook, options, stats, timestamp, photoAssets, resolvePhoto);
+  if (collectPhotoUrls(options.rows).length > 0) {
+    writePhotoEvidenceSheet(workbook, options.rows, photoAssets, resolvePhoto, timestamp, {
+      headerLeft: 'Equipment Inspection Logs',
+      footerLeft: 'Fire Safety System Hub  •  Inspection logs  •  Photo evidence',
+      scope: scopeText(options.filters),
+    });
+  }
   writeUninspectedSheet(
     workbook,
     options.uninspected,
@@ -727,12 +1030,15 @@ export function buildInspectionLogsWorkbook(options: InspectionLogsExportOptions
     timestamp,
     'Equipment Inspection Logs',
   );
-  writeLogSummarySheet(workbook, options, stats, timestamp);
   return workbook;
 }
 
 export async function exportInspectionLogs(options: InspectionLogsExportOptions): Promise<void> {
-  const workbook = buildInspectionLogsWorkbook(options);
+  const urls = collectPhotoUrls(options.rows);
+  const photoAssets =
+    options.photoAssets ??
+    (urls.length > 0 ? await loadPhotoAssets(urls, options.onPhotoProgress) : EMPTY_PHOTO_ASSETS);
+  const workbook = buildInspectionLogsWorkbook({ ...options, photoAssets });
   await downloadWorkbook(workbook, INSPECTION_LOGS_EXPORT_FILENAME);
 }
 
@@ -768,7 +1074,11 @@ export type InspectionReportExportOptions = {
   periodLabel: string;
   filters?: readonly ExportFilter[];
   generatedAt?: Date;
+  photoAssets?: ExcelPhotoAssetMap;
+  onPhotoProgress?: (completed: number, total: number) => void;
 };
+
+const REPORT_PHOTO_COL = 20;
 
 function buildReportColumns(timestamp: Date): readonly ExportColumn<InspectionReportExportRow>[] {
   const today = new Date(timestamp.getFullYear(), timestamp.getMonth(), timestamp.getDate());
@@ -778,16 +1088,17 @@ function buildReportColumns(timestamp: Date): readonly ExportColumn<InspectionRe
     return days !== null && days > 0;
   };
   return [
+    { header: 'No.', width: 6, value: (_row, index) => index + 1, align: 'center' },
     { header: 'Equipment ID', width: 16, value: (row) => textOrNull(row.no_id), bold: true },
-    { header: 'Type', width: 20, value: (row) => textOrNull(row.type) },
-    { header: 'Entity', width: 26, value: (row) => textOrNull(row.entity) },
-    { header: 'Facility', width: 18, value: (row) => textOrNull(row.facility) },
-    { header: 'Area', width: 18, value: (row) => textOrNull(row.area) },
-    { header: 'Location', width: 24, value: (row) => textOrNull(row.location) },
-    { header: 'Inspection Date', width: 14, value: (row) => dateCellValue(row.inspection_date), align: 'center', numFmt: 'yyyy-mm-dd' },
-    { header: 'Week', width: 10, value: (row) => textOrNull(row.week), align: 'center' },
-    { header: 'Month / Year', width: 12, value: (row) => textOrNull(row.month_year), align: 'center' },
-    { header: 'Inspector', width: 22, value: (row) => textOrNull(row.inspector_name) },
+    { header: 'Type', width: 19, value: (row) => textOrNull(row.type) },
+    { header: 'Entity', width: 22, value: (row) => textOrNull(row.entity), wrap: true },
+    { header: 'Facility', width: 18, value: (row) => textOrNull(row.facility), wrap: true },
+    { header: 'Area', width: 16, value: (row) => textOrNull(row.area), wrap: true },
+    { header: 'Location', width: 22, value: (row) => textOrNull(row.location), wrap: true },
+    { header: 'Inspection Date', width: 13, value: (row) => dateCellValue(row.inspection_date), align: 'center', numFmt: 'yyyy-mm-dd' },
+    { header: 'Week', width: 9, value: (row) => textOrNull(row.week), align: 'center' },
+    { header: 'Month / Year', width: 11, value: (row) => textOrNull(row.month_year), align: 'center' },
+    { header: 'Inspector', width: 19, value: (row) => textOrNull(row.inspector_name) },
     {
       header: 'Result',
       width: 18,
@@ -797,16 +1108,16 @@ function buildReportColumns(timestamp: Date): readonly ExportColumn<InspectionRe
     },
     {
       header: 'CAPA Status',
-      width: 14,
+      width: 13,
       value: (row) => textOrNull(capaLabel(row.capa_status)),
       align: 'center',
       bold: true,
       tone: (row) => capaTone(row.capa_status),
     },
-    { header: 'Remarks', width: 34, value: (row) => textOrNull(row.remarks), wrap: true },
-    { header: 'Action Taken', width: 28, value: (row) => textOrNull(row.action_taken), wrap: true },
-    { header: 'Action Plan', width: 28, value: (row) => textOrNull(row.action_plan), wrap: true },
-    { header: 'CAPA PIC', width: 20, value: (row) => textOrNull(row.capa_pic) },
+    { header: 'Remarks', width: 30, value: (row) => textOrNull(row.remarks), wrap: true },
+    { header: 'Action Taken', width: 26, value: (row) => textOrNull(row.action_taken), wrap: true },
+    { header: 'Action Plan', width: 26, value: (row) => textOrNull(row.action_plan), wrap: true },
+    { header: 'CAPA PIC', width: 18, value: (row) => textOrNull(row.capa_pic) },
     {
       header: 'Target Date',
       width: 13,
@@ -815,14 +1126,15 @@ function buildReportColumns(timestamp: Date): readonly ExportColumn<InspectionRe
       numFmt: 'yyyy-mm-dd',
       tone: (row) => (isOverdue(row) ? 'danger' : null),
     },
-    { header: 'Completion Date', width: 15, value: (row) => dateCellValue(row.completion_date), align: 'center', numFmt: 'yyyy-mm-dd' },
+    { header: 'Completion Date', width: 13, value: (row) => dateCellValue(row.completion_date), align: 'center', numFmt: 'yyyy-mm-dd' },
+    { header: 'Photo', width: 19, value: () => null, align: 'center' },
   ];
 }
 
 function writeReportSummarySheet(
   workbook: ExcelJS.Workbook,
   options: InspectionReportExportOptions,
-  stats: { total: number; safe: number; unsafe: number; open: number; inProgress: number; resolved: number },
+  stats: LogStats,
   scopeFilters: readonly ExportFilter[],
   timestamp: Date,
 ): void {
@@ -831,13 +1143,19 @@ function writeReportSummarySheet(
     tabColor: COLORS.inkSoft,
     title: 'INSPECTION REPORT SUMMARY',
     scopeLine: `Generated ${formatTimestamp(timestamp)}   •   ${scopeText(scopeFilters)}   •   ${countText(options.rows.length)}`,
-    widths: [24, 12, 18, 14, 13, 10, 16, 12],
+    widths: [27, 13, 12, 15, 12, 13, 13, 13],
     headerLeft: 'Inspection Result Report',
-    headerRight: 'Summary',
+    headerRight: `Summary  •  ${formatDateShort(timestamp)}`,
     footerLeft: 'Fire Safety System Hub  •  Inspection report summary',
     timestamp,
   };
   const { ws, lastCol, startRow } = startSummarySheet(workbook, summaryOptions);
+  writeKpiRow(ws, 4, [
+    { from: 1, to: 2, label: 'TOTAL INSPECTIONS', value: String(stats.total), tone: stats.total > 0 ? 'default' : 'soft' },
+    { from: 3, to: 4, label: 'PASS', value: String(stats.pass), tone: stats.pass > 0 ? 'success' : 'soft' },
+    { from: 5, to: 6, label: 'NEEDS ATTENTION', value: String(stats.attention), tone: stats.attention > 0 ? 'danger' : 'soft' },
+    { from: 7, to: 8, label: 'TOTAL PHOTOS', value: String(stats.photos), tone: 'default' },
+  ]);
   let row = startRow;
 
   writeSectionBar(ws, row, 1, lastCol, 'COVERAGE BY EQUIPMENT TYPE');
@@ -857,9 +1175,9 @@ function writeReportSummarySheet(
   );
   if (options.coverage.length === 0) {
     mergeRow(ws, row, 1, lastCol, 'No masterlist equipment matches the current filters.', {
-      height: 24,
+      height: 22,
       fill: COLORS.zebra,
-      font: { name: FONT_NAME, size: 10, italic: true, color: { argb: argb(COLORS.muted) } },
+      font: { name: FONT_NAME, size: 9.5, italic: true, color: { argb: argb(COLORS.muted) } },
       alignment: { vertical: 'middle', horizontal: 'center' },
       border: { bottom: line('thin', COLORS.borderSoft) },
     });
@@ -901,39 +1219,43 @@ function writeReportSummarySheet(
   );
   row += 2;
 
-  writeSectionBar(ws, row, 1, lastCol, 'BY CAPA STATUS');
+  row = writeInspectionBreakdownTable(ws, row, 'BY ENTITY', 'Entity', stats.byEntity, stats.totals, 'No entity data to summarise.');
   row += 1;
-  writeSummaryHeader(ws, row, ['CAPA Status', 'Cases', 'Share of Unsafe']);
+
+  writeSectionBar(ws, row, 1, lastCol, 'BY CAPA STATUS  —  NEEDS ATTENTION INSPECTIONS');
   row += 1;
-  const capaRows: Array<[string, number]> = [
-    ['OPEN', stats.open],
-    ['IN PROGRESS', stats.inProgress],
-    ['RESOLVED', stats.resolved],
-  ];
-  if (stats.unsafe === 0) {
-    writeSummaryRow(ws, row, ['No unsafe conditions in scope', 0, 0], { numFmts: [undefined, undefined, '0%'] });
-    row += 1;
-  } else {
-    capaRows.forEach(([label, count], index) => {
-      writeSummaryRow(ws, row, [label, count, count / stats.unsafe], {
-        striped: index % 2 === 1,
-        numFmts: [undefined, undefined, '0%'],
-        widths: 3,
-      });
-      row += 1;
-    });
-    writeSummaryRow(ws, row, ['TOTAL UNSAFE', stats.unsafe, 1], { total: true, numFmts: [undefined, undefined, '0%'], widths: 3 });
-    row += 1;
-  }
+  writeSummaryHeader(ws, row, ['Unsafe Inspections', 'OPEN', 'IN PROGRESS', 'RESOLVED', 'Total Unsafe', 'Resolution Rate']);
   row += 1;
+  writeSummaryRow(
+    ws,
+    row,
+    [
+      'Needs attention results',
+      stats.open,
+      stats.inProgress,
+      stats.resolved,
+      stats.unsafe,
+      stats.unsafe > 0 ? stats.resolved / stats.unsafe : 0,
+    ],
+    { numFmts: [undefined, undefined, undefined, undefined, undefined, '0%'] },
+  );
+  row += 2;
 
   writeSectionBar(ws, row, 1, lastCol, 'HOW TO READ THIS SUMMARY');
   row += 1;
+  const photosNote =
+    stats.photos > 0
+      ? `Photo column shows the first attached photo for each record. The "Photo Evidence" sheet lists all ${countText(stats.photos, 'attached photo')}. Photos are embedded as JPEG copies of the original uploads.`
+      : 'No inspection photos are attached to the records in this view.';
   writeSummaryNotes(ws, row, lastCol, [
+    ['Export scope', `Selected filters: ${scopeText(scopeFilters)}. Includes every filtered record (${countText(options.rows.length)}), not only the rows visible on one page.`],
     ['Masterlist', 'Equipment records in the masterlist that existed during the selected period (entity, facility and type filters applied).'],
     ['Inspected Equipment', 'Unique masterlist equipment with at least one inspection in the selected period.'],
     ['Not Inspected', 'Masterlist equipment in scope without an inspection record in the selected period.'],
     ['Pass Rate', 'PASS inspections divided by all inspections for that type in the selected period.'],
+    ['CAPA Status', 'OPEN needs action, IN PROGRESS is being fixed, RESOLVED is verified as fixed. Blank means no CAPA (improvement) record has been raised yet. Open CAPA counts needs-attention records with status OPEN or no CAPA record.'],
+    ['Photos', photosNote],
+    ['Uninspected Equipment', 'The "Uninspected Equipment" sheet lists masterlist equipment in scope that has no inspection record for the selected period.'],
   ]);
 
   finishSummarySheet(ws, summaryOptions);
@@ -941,6 +1263,7 @@ function writeReportSummarySheet(
 
 export function buildInspectionReportWorkbook(options: InspectionReportExportOptions): ExcelJS.Workbook {
   const timestamp = options.generatedAt ?? new Date();
+  const photoAssets = options.photoAssets ?? EMPTY_PHOTO_ASSETS;
   const workbook = createWorkbook(
     'Inspection Result Report Export',
     'Inspection Result Report',
@@ -956,44 +1279,63 @@ export function buildInspectionReportWorkbook(options: InspectionReportExportOpt
         { label: 'Period', value: options.periodLabel },
       ];
 
-  const rows = options.rows;
-  const total = rows.length;
-  const safe = rows.filter((row) => isPassResult(row.result)).length;
-  const unsafe = total - safe;
-  const open = rows.filter((row) => capaLabel(row.capa_status) === 'OPEN').length;
-  const inProgress = rows.filter((row) => capaLabel(row.capa_status) === 'IN PROGRESS').length;
-  const resolved = rows.filter((row) => capaLabel(row.capa_status) === 'RESOLVED').length;
+  const stats = summarizeLogs(options.rows);
+  const resolvePhoto = createPhotoResolver(workbook, photoAssets);
+  const photoKpi = photoKpiForRows(options.rows, photoAssets);
+
+  // Summary first so it opens as the leading sheet in the workbook.
+  writeReportSummarySheet(workbook, options, stats, scopeFilters, timestamp);
 
   writeDataSheet(workbook, {
     sheetName: 'Inspection Report',
     tabColor: COLORS.ember,
     title: 'INSPECTION RESULT REPORT',
-    scopeLine: `Exported ${formatTimestamp(timestamp)}   •   Entity: ${options.entityLabel}   •   Facility: ${options.facilityLabel}   •   Period: ${options.periodLabel}   •   ${countText(total)}`,
+    scopeLine: `Exported ${formatTimestamp(timestamp)}   •   Entity: ${options.entityLabel}   •   Facility: ${options.facilityLabel}   •   Period: ${options.periodLabel}   •   ${countText(stats.total)}`,
     kpis: [
-      { from: 1, to: 3, label: 'TOTAL INSPECTIONS', value: String(total), tone: 'default' },
-      { from: 4, to: 6, label: 'PASS (SAFE)', value: String(safe), tone: safe > 0 ? 'success' : 'soft' },
-      { from: 7, to: 9, label: 'NEEDS ATTENTION', value: String(unsafe), tone: unsafe > 0 ? 'danger' : 'soft' },
-      { from: 10, to: 12, label: 'OPEN CAPA', value: String(open), tone: open > 0 ? 'danger' : 'soft' },
-      { from: 13, to: 15, label: 'IN PROGRESS CAPA', value: String(inProgress), tone: inProgress > 0 ? 'warn' : 'soft' },
-      { from: 16, to: 18, label: 'RESOLVED CAPA', value: String(resolved), tone: resolved > 0 ? 'success' : 'soft' },
+      { from: 1, to: 3, label: 'TOTAL INSPECTIONS', value: String(stats.total), tone: 'default' },
+      { from: 4, to: 6, label: 'PASS (SAFE)', value: String(stats.pass), tone: stats.pass > 0 ? 'success' : 'soft' },
+      { from: 7, to: 9, label: 'NEEDS ATTENTION', value: String(stats.attention), tone: stats.attention > 0 ? 'danger' : 'soft' },
+      { from: 10, to: 12, label: 'OPEN CAPA', value: String(stats.open), tone: stats.open > 0 ? 'danger' : 'soft' },
+      { from: 13, to: 15, label: 'RESOLVED CAPA', value: String(stats.resolved), tone: stats.resolved > 0 ? 'success' : 'soft' },
+      { from: 16, to: 20, label: 'PHOTOS EMBEDDED', value: photoKpi.value, tone: photoKpi.tone },
     ],
     columns: buildReportColumns(timestamp),
-    rows,
+    rows: options.rows,
     emptyMessage: 'No inspection results match the current filters.',
     headerLeft: 'Inspection Result Report',
     headerRight: `Inspection results  •  ${formatDateShort(timestamp)}`,
     footerLeft: 'Fire Safety System Hub  •  Inspection result report',
     timestamp,
+    photo: {
+      column: REPORT_PHOTO_COL,
+      box: THUMBNAIL_BOX,
+      minRowHeight: THUMBNAIL_MIN_ROW_HEIGHT,
+      url: (row) => rowPhotoUrls(row)[0] ?? null,
+      emptyText: 'No photo',
+      unavailableText: 'Photo unavailable',
+      resolve: resolvePhoto,
+    },
   });
+
+  if (collectPhotoUrls(options.rows).length > 0) {
+    writePhotoEvidenceSheet(workbook, options.rows, photoAssets, resolvePhoto, timestamp, {
+      headerLeft: 'Inspection Result Report',
+      footerLeft: 'Fire Safety System Hub  •  Inspection result report  •  Photo evidence',
+      scope: `Entity: ${options.entityLabel}   •   Facility: ${options.facilityLabel}   •   Period: ${options.periodLabel}`,
+    });
+  }
 
   const totalMasterlist = options.coverage.reduce((sum, item) => sum + item.totalEquipment, 0);
   writeUninspectedSheet(workbook, options.uninspected, scopeFilters, totalMasterlist > 0 ? totalMasterlist : undefined, timestamp, 'Inspection Result Report');
-  writeReportSummarySheet(workbook, options, { total, safe, unsafe, open, inProgress, resolved }, scopeFilters, timestamp);
   return workbook;
 }
 
 export async function exportInspectionReport(options: InspectionReportExportOptions): Promise<void> {
-  const workbook = buildInspectionReportWorkbook(options);
+  const urls = collectPhotoUrls(options.rows);
+  const photoAssets =
+    options.photoAssets ??
+    (urls.length > 0 ? await loadPhotoAssets(urls, options.onPhotoProgress) : EMPTY_PHOTO_ASSETS);
+  const workbook = buildInspectionReportWorkbook({ ...options, photoAssets });
   await downloadWorkbook(workbook, INSPECTION_REPORT_EXPORT_FILENAME);
 }
 
