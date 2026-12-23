@@ -8,6 +8,7 @@ import ImprovementModal, { ImprovementRecord } from '@/app/components/inspection
 import InspectionForm from '@/app/components/inspection/InspectionForm';
 import { printResultReport } from '@/app/lib/printResultReport';
 import { getPeriodEndDate, equipmentExistsInPeriod } from '@/app/lib/equipmentPeriod';
+import { buildEquipmentTypeOptions } from '@/app/lib/equipmentTypes';
 import { fetchAllRows } from '@/app/lib/pagedFetch';
 import ProtectedImage from '@/app/components/ui/ProtectedImage';
 import { AlertModal, AlertState } from '@/app/components/ui/CustomModal';
@@ -86,13 +87,6 @@ const TYPE_TEXT: Record<string, string> = {
   'Emergency Lamp':      'staff-tone-amber',
 };
 
-const EQUIPMENT_TYPES = [
-  'Fire Extinguisher',
-  'Fire Alarm',
-  'Fire Hydrant',
-  'Emergency Lamp',
-];
-
 const PAGE_SIZE = 13;
 
 function formatMonthYear(monthYear: string): string {
@@ -117,11 +111,15 @@ function formatMonthYear(monthYear: string): string {
 function TypeBreakdown({
   inspections,
   masterlist,
+  types,
   periodText,
+  activeType,
 }: {
   inspections: InspectionRecord[];
   masterlist: EquipmentMaster[];
+  types?: string[];
   periodText: string;
+  activeType?: string;
 }) {
   const [expanded, setExpanded] = useState(false);
   // Match inspected equipment by the real primary key and intersect with the masterlist,
@@ -132,7 +130,10 @@ function TypeBreakdown({
   const overallPending = Math.max(0, totalMasterlistAll - uniqueAllInspected);
   const overallCoverage = totalMasterlistAll > 0 ? Math.round((uniqueAllInspected / totalMasterlistAll) * 100) : 0;
 
-  const rows = EQUIPMENT_TYPES.map((t) => {
+  const rows = (types ?? buildEquipmentTypeOptions(
+    masterlist.map((e) => e.type),
+    inspections.map((i) => i.equipment_type),
+  )).map((t) => {
     const typeMaster  = masterlist.filter((e) => e.type === t);
     const totalEquip  = typeMaster.length;
     const typeInspected = typeMaster.filter((e) => inspectedIds.has(e.id));
@@ -140,12 +141,13 @@ function TypeBreakdown({
     const passCount = typeInspected.filter((e) =>
       inspections.some((i) => i.equipment_id === e.id && i.status === 'PASS')
     ).length;
+    const inspectionCount = inspections.filter((i) => i.equipment_type === t).length;
     const notInspected = Math.max(0, totalEquip - inspectedCount);
     const passRate = inspectedCount > 0 ? Math.round((passCount / inspectedCount) * 100) : null;
     const coverage = totalEquip > 0 ? Math.round((inspectedCount / totalEquip) * 100) : null;
 
-    return { type: t, totalEquip, inspectedCount, passCount, notInspected, passRate, coverage, inspections: typeInspected };
-  }).filter((r) => r.totalEquip > 0 || r.inspectedCount > 0);
+    return { type: t, totalEquip, inspectedCount, inspectionCount, passCount, notInspected, passRate, coverage };
+  });
 
   return (
     <div className="panel overflow-hidden">
@@ -175,9 +177,11 @@ function TypeBreakdown({
         </div>
 
         <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium ${
-          overallPending === 0 ? 'tone-emerald' : 'tone-amber'
+          totalMasterlistAll === 0 ? 'border-line bg-ink-850 text-ink-400' : overallPending === 0 ? 'tone-emerald' : 'tone-amber'
         }`}>
-          {overallPending === 0 ? (
+          {totalMasterlistAll === 0 ? (
+            'No equipment'
+          ) : overallPending === 0 ? (
             <>
               <CheckIcon size={12} />
               Complete
@@ -209,25 +213,40 @@ function TypeBreakdown({
                 return (
                   <div key={r.type} className="space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-                      <span className="font-medium text-ink-200">{r.type}</span>
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-500">
-                        <span>
-                          Inspected{' '}
-                          <span className="font-medium tabular-nums text-ink-200">
-                            {r.inspectedCount}/{r.totalEquip}
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="font-medium text-ink-200">{r.type}</span>
+                        {activeType === r.type && (
+                          <span className="rounded border border-line-strong bg-ink-850 px-1.5 py-0.5 text-[10px] font-medium text-ink-400">
+                            Filtered
                           </span>
+                        )}
+                      </span>
+                      {r.totalEquip > 0 ? (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-ink-500">
+                          <span>
+                            Inspected{' '}
+                            <span className="font-medium tabular-nums text-ink-200">
+                              {r.inspectedCount}/{r.totalEquip}
+                            </span>
+                          </span>
+                          {r.passRate !== null && (
+                            <span className={`font-medium ${textTone}`}>{r.passRate}% pass</span>
+                          )}
+                          {r.notInspected > 0 ? (
+                            <span className="staff-tone-amber">{r.notInspected} not inspected</span>
+                          ) : (
+                            <span className="staff-tone-emerald inline-flex items-center gap-1">
+                              <CheckIcon size={10} /> Complete
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-[11px] text-ink-500">
+                          {r.inspectionCount > 0
+                            ? `${r.inspectionCount} inspection${r.inspectionCount === 1 ? '' : 's'} · no masterlist equipment`
+                            : 'No equipment in scope'}
                         </span>
-                        {r.passRate !== null && (
-                          <span className={`font-medium ${textTone}`}>{r.passRate}% pass</span>
-                        )}
-                        {r.notInspected > 0 ? (
-                          <span className="staff-tone-amber">{r.notInspected} not inspected</span>
-                        ) : (
-                          <span className="staff-tone-emerald inline-flex items-center gap-1">
-                            <CheckIcon size={10} /> Complete
-                          </span>
-                        )}
-                      </div>
+                      )}
                     </div>
 
                     <div className="relative h-2 overflow-hidden rounded-full bg-ink-800">
@@ -312,6 +331,13 @@ export default function ReportsPage() {
     const base = masterlist.filter(e => selectedEntity === 'All' || e.entity === selectedEntity);
     return ['All', ...Array.from(new Set(base.map(e => e.facility).filter(Boolean) as string[])).sort()];
   }, [masterlist, selectedEntity]);
+  const equipmentTypeFilterOptions = useMemo(
+    () => buildEquipmentTypeOptions(
+      masterlist.map((e) => e.type),
+      inspections.map((i) => i.equipment_type),
+    ),
+    [masterlist, inspections],
+  );
 
   // ── Period options derived from inspection data ──
   const monthOptions = useMemo(() => {
@@ -412,14 +438,18 @@ export default function ReportsPage() {
     () => getPeriodEndDate(selectedMonth, selectedWeek, weekOptions),
     [selectedMonth, selectedWeek, weekOptions]
   );
-  const filteredMasterlist = useMemo(() => {
+  const coverageMasterlist = useMemo(() => {
     return masterlist.filter((e) => {
-      const matchType     = selectedType     === 'All' || e.type     === selectedType;
       const matchEntity   = selectedEntity   === 'All' || e.entity   === selectedEntity;
       const matchFacility = selectedFacility === 'All' || e.facility === selectedFacility;
-      return matchType && matchEntity && matchFacility && equipmentExistsInPeriod(e, periodEndDate);
+      return matchEntity && matchFacility && equipmentExistsInPeriod(e, periodEndDate);
     });
-  }, [masterlist, selectedType, selectedEntity, selectedFacility, periodEndDate]);
+  }, [masterlist, selectedEntity, selectedFacility, periodEndDate]);
+  const filteredMasterlist = useMemo(() => {
+    return selectedType === 'All'
+      ? coverageMasterlist
+      : coverageMasterlist.filter((e) => e.type === selectedType);
+  }, [coverageMasterlist, selectedType]);
 
   const unsafeRows = useMemo(() => filteredInspections.filter(i => i.status !== 'PASS'), [filteredInspections]);
   const safeRows   = useMemo(() => filteredInspections.filter(i => i.status === 'PASS'),  [filteredInspections]);
@@ -452,18 +482,22 @@ export default function ReportsPage() {
   // period (month/week), so "inspected" only counts equipment that was inspected during the
   // selected week. This keeps the "not inspected" count accurate per week without mutating
   // or affecting any previously saved inspection/report data.
-  const scopeInspections = useMemo(() => {
+  const coverageInspections = useMemo(() => {
     return inspections.filter((item) => {
-      const matchType     = selectedType     === 'All' || item.equipment_type === selectedType;
       const entity        = item.equipment?.entity   ?? '';
       const facility      = item.equipment?.facility ?? '';
       const matchEntity   = selectedEntity   === 'All' || entity   === selectedEntity;
       const matchFacility = selectedFacility === 'All' || facility === selectedFacility;
       const matchMonth    = !selectedMonth   || item.month_year === selectedMonth;
       const matchWeek     = !selectedWeek    || item.week === selectedWeek;
-      return matchType && matchEntity && matchFacility && matchMonth && matchWeek;
+      return matchEntity && matchFacility && matchMonth && matchWeek;
     });
-  }, [inspections, selectedType, selectedEntity, selectedFacility, selectedMonth, selectedWeek]);
+  }, [inspections, selectedEntity, selectedFacility, selectedMonth, selectedWeek]);
+  const scopeInspections = useMemo(() => {
+    return selectedType === 'All'
+      ? coverageInspections
+      : coverageInspections.filter((item) => item.equipment_type === selectedType);
+  }, [coverageInspections, selectedType]);
 
   // Match by the real equipment primary key (robust vs no_id string/whitespace mismatches).
   const inspectedEquipmentIds = useMemo(
@@ -646,7 +680,11 @@ export default function ReportsPage() {
     pic_2: e.pic_2?.name ?? '',
   })), [uninspectedRows]);
 
-  const coverageExportRows = useMemo(() => EQUIPMENT_TYPES.map((type) => {
+  const coverageExportRows = useMemo(() => buildEquipmentTypeOptions(
+    filteredMasterlist.map((e) => e.type),
+    scopeInspections.map((i) => i.equipment_type),
+    filteredInspections.map((i) => i.equipment_type),
+  ).map((type) => {
     const typeMaster = filteredMasterlist.filter((e) => e.type === type);
     const inspectedIds = new Set(
       scopeInspections.filter((i) => i.equipment_type === type).map((i) => i.equipment_id)
@@ -1444,7 +1482,7 @@ export default function ReportsPage() {
                     className="md:order-4"
                   >
                     <option value="All">All Types</option>
-                    {EQUIPMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    {equipmentTypeFilterOptions.map((t) => <option key={t} value={t}>{t}</option>)}
                   </FilterSelect>
 
                   <FilterSelect
@@ -1528,9 +1566,11 @@ export default function ReportsPage() {
 
               {/* ── Coverage breakdown ── */}
               <TypeBreakdown
-                inspections={filteredInspections}
-                masterlist={filteredMasterlist}
+                inspections={coverageInspections}
+                masterlist={coverageMasterlist}
+                types={equipmentTypeFilterOptions}
                 periodText={periodText}
+                activeType={selectedType}
               />
 
               {/* ── Tabbed results ── */}

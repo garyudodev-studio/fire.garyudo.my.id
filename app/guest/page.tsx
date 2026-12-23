@@ -5,6 +5,7 @@ import { useSearchParams } from 'next/navigation';
 import { getSupabaseClient } from '@/app/lib/supabaseClient';
 import { fetchAllRows } from '@/app/lib/pagedFetch';
 import { getPeriodEndDate, equipmentExistsInPeriod } from '@/app/lib/equipmentPeriod';
+import { buildEquipmentTypeOptions } from '@/app/lib/equipmentTypes';
 import InspectionDetailModal, { InspectionRecord } from '@/app/components/inspection/InspectionDetailModal';
 import InspectionChecklistModal from '@/app/components/inspection/InspectionChecklistModal';
 import ProtectedImage from '@/app/components/ui/ProtectedImage';
@@ -41,13 +42,6 @@ interface EquipmentMaster {
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-const EQUIPMENT_TYPES = [
-  'Fire Extinguisher',
-  'Fire Alarm',
-  'Fire Hydrant',
-  'Emergency Lamp',
-];
 
 // Equipment type is the fastest visual handle in dense tables: four well-separated
 // hues at 700 so the label stays readable on white without turning into a badge.
@@ -287,12 +281,14 @@ function FilterRequired({ scope = 'data' }: { scope?: string }) {
 function TypeBreakdown({
   inspections,
   masterlist,
+  types,
   periodText,
   activeType,
   onSelectType,
 }: {
   inspections: InspectionRecord[];
   masterlist: EquipmentMaster[];
+  types?: string[];
   periodText: string;
   activeType?: string;
   onSelectType?: (type: string) => void;
@@ -308,7 +304,10 @@ function TypeBreakdown({
   const overallPending = Math.max(0, totalMasterlistAll - uniqueAllInspected);
   const overallCoverage = totalMasterlistAll > 0 ? Math.round((uniqueAllInspected / totalMasterlistAll) * 100) : 0;
 
-  const rows = EQUIPMENT_TYPES.map((t) => {
+  const rows = (types ?? buildEquipmentTypeOptions(
+    masterlist.map((e) => e.type),
+    inspections.map((i) => i.equipment_type),
+  )).map((t) => {
     const typeMaster = masterlist.filter((e) => e.type === t);
     const totalEquip = typeMaster.length;
     const typeInspected = typeMaster.filter((e) => isCovered(e));
@@ -316,18 +315,13 @@ function TypeBreakdown({
     const passCount = typeInspected.filter((e) =>
       inspections.some((i) => (i.equipment_id === e.id || coverageKey(i.equipment_no_id, i.equipment_type) === coverageKey(e.no_id, e.type)) && i.status === 'PASS')
     ).length;
+    const inspectionCount = inspections.filter((i) => i.equipment_type === t).length;
     const notInspected = Math.max(0, totalEquip - inspectedCount);
     const passRate = inspectedCount > 0 ? Math.round((passCount / inspectedCount) * 100) : null;
     const coverage = totalEquip > 0 ? Math.round((inspectedCount / totalEquip) * 100) : null;
 
-    return { type: t, totalEquip, inspectedCount, passCount, notInspected, passRate, coverage };
-  }).filter((r) => r.totalEquip > 0 || r.inspectedCount > 0);
-
-  if (rows.length === 0) return (
-    <div className="p-4 sm:p-5 flex items-center justify-center text-stone-500 text-sm text-center">
-      No equipment data available
-    </div>
-  );
+    return { type: t, totalEquip, inspectedCount, inspectionCount, passCount, notInspected, passRate, coverage };
+  });
 
   return (
     <div className="min-w-0 space-y-4 p-4 sm:p-5">
@@ -358,7 +352,9 @@ function TypeBreakdown({
         </button>
 
         <div className="shrink-0 pl-7 sm:pl-0">
-          {overallPending === 0 ? (
+          {totalMasterlistAll === 0 ? (
+            <StatusLabel tone="stone">No equipment in scope</StatusLabel>
+          ) : overallPending === 0 ? (
             <StatusLabel tone="emerald">Fully inspected</StatusLabel>
           ) : (
             <StatusLabel tone="amber">{overallPending} equipment pending</StatusLabel>
@@ -373,33 +369,49 @@ function TypeBreakdown({
               const inspW = r.totalEquip > 0 ? (r.inspectedCount / r.totalEquip) * 100 : 0;
               const passW = r.inspectedCount > 0 ? (r.passCount / r.inspectedCount) * 100 : 0;
               const isActive = activeType === r.type;
+              const canFilter = r.totalEquip > 0 || r.inspectionCount > 0;
 
               return (
                 <button
                   key={r.type}
                   type="button"
                   onClick={() => onSelectType?.(r.type)}
+                  disabled={!onSelectType || !canFilter}
                   aria-pressed={isActive}
-                  title={isActive ? `Clear the ${r.type} filter` : `Filter records to ${r.type}`}
-                  className={`-mx-2 block w-[calc(100%+1rem)] rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-900/20 ${
-                    isActive ? 'bg-stone-50 ring-1 ring-stone-200' : ''
-                  }`}
+                  title={
+                    !canFilter
+                      ? `No ${r.type} equipment in scope`
+                      : isActive
+                        ? `Clear the ${r.type} filter`
+                        : `Filter records to ${r.type}`
+                  }
+                  className={`-mx-2 block w-[calc(100%+1rem)] rounded-lg px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-stone-900/20 ${
+                    canFilter ? 'hover:bg-stone-50' : 'cursor-default opacity-60'
+                  } ${isActive ? 'bg-stone-50 ring-1 ring-stone-200' : ''}`}
                 >
                   <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <span className={`text-xs font-medium ${TYPE_TEXT_COLOR[r.type] ?? 'text-stone-900'}`}>{r.type}</span>
-                    <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-stone-500">
-                      <span>
-                        <span className="font-medium text-stone-800">{r.inspectedCount}</span> / {r.totalEquip} inspected
+                    {r.totalEquip > 0 ? (
+                      <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px] tabular-nums text-stone-500">
+                        <span>
+                          <span className="font-medium text-stone-800">{r.inspectedCount}</span> / {r.totalEquip} inspected
+                        </span>
+                        {r.passRate !== null && (
+                          <span><span className="font-medium text-stone-800">{r.passRate}%</span> pass</span>
+                        )}
+                        {r.notInspected > 0 ? (
+                          <span className="font-medium text-amber-700">{r.notInspected} pending</span>
+                        ) : (
+                          <span className="font-medium text-emerald-700">Complete</span>
+                        )}
                       </span>
-                      {r.passRate !== null && (
-                        <span><span className="font-medium text-stone-800">{r.passRate}%</span> pass</span>
-                      )}
-                      {r.notInspected > 0 ? (
-                        <span className="font-medium text-amber-700">{r.notInspected} pending</span>
-                      ) : (
-                        <span className="font-medium text-emerald-700">Complete</span>
-                      )}
-                    </span>
+                    ) : (
+                      <span className="text-[11px] text-stone-500">
+                        {r.inspectionCount > 0
+                          ? `${r.inspectionCount} inspection${r.inspectionCount === 1 ? '' : 's'} · no masterlist equipment`
+                          : 'No equipment in scope'}
+                      </span>
+                    )}
                   </span>
 
                   <span className="relative mt-1.5 block h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
@@ -975,7 +987,7 @@ function GuestReportsInner() {
   const [searchQuery, setSearchQuery] = useState(searchParams.get('q') ?? '');
   const [selectedType, setSelectedType] = useState(() => {
     const t = searchParams.get('type');
-    return t && (t === 'All' || EQUIPMENT_TYPES.includes(t)) ? t : 'All';
+    return t && t !== 'All' ? t : 'All';
   });
   const [selectedEntity, setSelectedEntity] = useState(searchParams.get('entity') ?? 'All');
   const [selectedFacility, setSelectedFacility] = useState(searchParams.get('facility') ?? 'All');
@@ -1054,6 +1066,13 @@ function GuestReportsInner() {
     const base = masterlist.filter(m => selectedEntity === 'All' || m.entity === selectedEntity);
     return ['All', ...Array.from(new Set(base.map(m => m.facility).filter(Boolean) as string[])).sort()];
   }, [masterlist, selectedEntity]);
+  const equipmentTypeFilterOptions = useMemo(
+    () => buildEquipmentTypeOptions(
+      masterlist.map((e) => e.type),
+      inspections.map((i) => i.equipment_type),
+    ),
+    [masterlist, inspections],
+  );
 
   const monthOptions = useMemo(() => {
     return Array.from(new Set(inspections.map((i) => i.month_year).filter(Boolean))).sort().reverse();
@@ -1175,14 +1194,20 @@ function GuestReportsInner() {
     () => getPeriodEndDate(selectedMonth, selectedWeek, weekOptions),
     [selectedMonth, selectedWeek, weekOptions]
   );
-  const filteredMasterlist = useMemo(() => {
+  // Entity/facility/period scope for coverage. The type filter is applied on top
+  // so the coverage breakdown can keep listing every type while one is selected.
+  const coverageMasterlist = useMemo(() => {
     return masterlist.filter((m) => {
-      const matchType = selectedType === 'All' || m.type === selectedType;
       const matchEntity = selectedEntity === 'All' || m.entity === selectedEntity;
       const matchFacility = selectedFacility === 'All' || m.facility === selectedFacility;
-      return matchType && matchEntity && matchFacility && equipmentExistsInPeriod(m, periodEndDate);
+      return matchEntity && matchFacility && equipmentExistsInPeriod(m, periodEndDate);
     });
-  }, [masterlist, selectedType, selectedEntity, selectedFacility, periodEndDate]);
+  }, [masterlist, selectedEntity, selectedFacility, periodEndDate]);
+  const filteredMasterlist = useMemo(() => {
+    return selectedType === 'All'
+      ? coverageMasterlist
+      : coverageMasterlist.filter((m) => m.type === selectedType);
+  }, [coverageMasterlist, selectedType]);
 
   const unsafeRows = useMemo(() => filteredInspections.filter(i => i.status !== 'PASS'), [filteredInspections]);
   const safeRows = useMemo(() => filteredInspections.filter(i => i.status === 'PASS'), [filteredInspections]);
@@ -1222,18 +1247,22 @@ function GuestReportsInner() {
   // period (month/week), so "inspected" only counts equipment that was inspected during the
   // selected week. This keeps the "not inspected" count accurate per week without mutating
   // or affecting any previously saved inspection/report data.
-  const scopeInspections = useMemo(() => {
+  const coveragePeriodInspections = useMemo(() => {
     return inspections.filter((item) => {
-      const matchType = selectedType === 'All' || item.equipment_type === selectedType;
       const entity = item.equipment?.entity ?? '';
       const facility = item.equipment?.facility ?? '';
       const matchEntity = selectedEntity === 'All' || entity === selectedEntity;
       const matchFacility = selectedFacility === 'All' || facility === selectedFacility;
       const matchMonth = !selectedMonth || item.month_year === selectedMonth;
       const matchWeek = !selectedWeek || normalizeWeek(item.week) === selectedWeek;
-      return matchType && matchEntity && matchFacility && matchMonth && matchWeek;
+      return matchEntity && matchFacility && matchMonth && matchWeek;
     });
-  }, [inspections, selectedType, selectedEntity, selectedFacility, selectedMonth, selectedWeek]);
+  }, [inspections, selectedEntity, selectedFacility, selectedMonth, selectedWeek]);
+  const scopeInspections = useMemo(() => {
+    return selectedType === 'All'
+      ? coveragePeriodInspections
+      : coveragePeriodInspections.filter((item) => item.equipment_type === selectedType);
+  }, [coveragePeriodInspections, selectedType]);
 
   // Match by the real equipment primary key (robust vs no_id string/whitespace
   // mismatches). Fall back to normalized no_id + type so equipment that was
@@ -1962,7 +1991,7 @@ function GuestReportsInner() {
                 <label className="field-label">Equipment type</label>
                 <select value={selectedType} onChange={(e) => setSelectedType(e.target.value)} className="input min-w-0 text-xs">
                   <option value="All">All Types</option>
-                  {EQUIPMENT_TYPES.map(t => <option key={t} value={t}>{t}</option>)}
+                  {equipmentTypeFilterOptions.map(t => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
             </div>
@@ -2156,8 +2185,9 @@ function GuestReportsInner() {
               </div>
             ) : coverageTab === 'breakdown' ? (
               <TypeBreakdown
-                inspections={scopeInspections}
-                masterlist={filteredMasterlist}
+                inspections={coveragePeriodInspections}
+                masterlist={coverageMasterlist}
+                types={equipmentTypeFilterOptions}
                 periodText={periodText}
                 activeType={selectedType}
                 onSelectType={(t) => setSelectedType((prev) => (prev === t ? 'All' : t))}
