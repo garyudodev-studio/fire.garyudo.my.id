@@ -1,5 +1,11 @@
 import * as ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
+import {
+    exportRecordsDetail,
+    reportExportStage,
+    throwIfExportAborted,
+    type ExportProgressOptions,
+} from './exportProgress';
 
 /**
  * Excel workbook builders for the staff dashboard.
@@ -336,7 +342,7 @@ export type EquipmentTemplateOptions = {
     areas?: readonly string[];
     extinguisherTypes?: readonly string[];
     generatedAt?: Date;
-};
+} & ExportProgressOptions;
 
 type TemplateLists = {
     equipmentTypes: string[];
@@ -750,7 +756,7 @@ export type EquipmentExportOptions = {
     filters?: readonly EquipmentExportFilter[];
     totalRecords?: number;
     generatedAt?: Date;
-};
+} & ExportProgressOptions;
 
 type RowSummary = { total: number; expired: number; expiring: number; missingPic: number };
 
@@ -1268,8 +1274,17 @@ export function buildEquipmentExportWorkbook(options: EquipmentExportOptions): E
 /*  Browser download wrappers                                          */
 /* ------------------------------------------------------------------ */
 
-export async function downloadWorkbook(workbook: ExcelJS.Workbook, filename: string): Promise<void> {
+export async function downloadWorkbook(
+    workbook: ExcelJS.Workbook,
+    filename: string,
+    options: ExportProgressOptions = {},
+): Promise<void> {
+    const { onProgress, signal } = options;
+    throwIfExportAborted(signal);
+    await reportExportStage(onProgress, 'writing', filename);
+    throwIfExportAborted(signal);
     const buffer = await workbook.xlsx.writeBuffer();
+    throwIfExportAborted(signal);
     const blob = new Blob([buffer as unknown as BlobPart], { type: XLSX_MIME });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
@@ -1281,16 +1296,29 @@ export async function downloadWorkbook(workbook: ExcelJS.Workbook, filename: str
     anchor.click();
     anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 15000);
+    await reportExportStage(onProgress, 'done', filename);
 }
 
 export async function exportEquipmentTemplate(options: EquipmentTemplateOptions = {}): Promise<void> {
+    const { onProgress, signal } = options;
+    throwIfExportAborted(signal);
+    await reportExportStage(onProgress, 'preparing', 'Collecting dropdown lists');
+    throwIfExportAborted(signal);
+    await reportExportStage(onProgress, 'building', 'Writing template sheets and validations');
+    throwIfExportAborted(signal);
     const workbook = buildEquipmentTemplateWorkbook(options);
-    await downloadWorkbook(workbook, EQUIPMENT_TEMPLATE_FILENAME);
+    await downloadWorkbook(workbook, EQUIPMENT_TEMPLATE_FILENAME, { onProgress, signal });
 }
 
 export async function exportEquipmentList(options: EquipmentExportOptions): Promise<void> {
+    const { onProgress, signal } = options;
+    throwIfExportAborted(signal);
+    await reportExportStage(onProgress, 'preparing', exportRecordsDetail(options.rows.length, 'equipment row'));
+    throwIfExportAborted(signal);
+    await reportExportStage(onProgress, 'building', 'Writing summary, masterlist and expiry watchlist');
+    throwIfExportAborted(signal);
     const workbook = buildEquipmentExportWorkbook(options);
-    await downloadWorkbook(workbook, EQUIPMENT_EXPORT_FILENAME);
+    await downloadWorkbook(workbook, EQUIPMENT_EXPORT_FILENAME, { onProgress, signal });
 }
 
 /* ------------------------------------------------------------------ */

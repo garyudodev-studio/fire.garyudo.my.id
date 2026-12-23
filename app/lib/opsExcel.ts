@@ -35,6 +35,13 @@ import {
   type PhotoPlacement,
   type PhotoResolver,
 } from './excelPhotos';
+import {
+  exportRecordsDetail,
+  reportExportPhotos,
+  reportExportStage,
+  throwIfExportAborted,
+  type ExportProgressOptions,
+} from './exportProgress';
 
 /**
  * ExcelJS workbooks for the staff inspection/report pages (Inspections,
@@ -569,7 +576,7 @@ export type InspectionLogsExportOptions = {
   generatedAt?: Date;
   photoAssets?: ExcelPhotoAssetMap;
   onPhotoProgress?: (completed: number, total: number) => void;
-};
+} & ExportProgressOptions;
 
 const THUMBNAIL_BOX: PhotoBox = { width: 104, height: 68 };
 const EVIDENCE_BOX: PhotoBox = { width: 190, height: 128 };
@@ -1033,13 +1040,51 @@ export function buildInspectionLogsWorkbook(options: InspectionLogsExportOptions
   return workbook;
 }
 
+/**
+ * Resolves the photo asset map for a staff export, reporting per-photo
+ * progress through both the legacy `onPhotoProgress` callback and the shared
+ * progress bar callback. Respects an AbortSignal so cancellation stops
+ * pending photo fetches.
+ */
+async function resolveStaffPhotoAssets(
+  urls: readonly string[],
+  options: ExportProgressOptions & {
+    photoAssets?: ExcelPhotoAssetMap;
+    onPhotoProgress?: (completed: number, total: number) => void;
+  },
+): Promise<ExcelPhotoAssetMap> {
+  if (options.photoAssets) return options.photoAssets;
+  if (urls.length === 0) return EMPTY_PHOTO_ASSETS;
+  return loadPhotoAssets(
+    urls,
+    (completed, total) => {
+      options.onPhotoProgress?.(completed, total);
+      reportExportPhotos(options.onProgress, completed, total);
+    },
+    options.signal,
+  );
+}
+
 export async function exportInspectionLogs(options: InspectionLogsExportOptions): Promise<void> {
+  const { onProgress, signal } = options;
+  throwIfExportAborted(signal);
+  await reportExportStage(onProgress, 'preparing', exportRecordsDetail(options.rows.length));
+  throwIfExportAborted(signal);
   const urls = collectPhotoUrls(options.rows);
-  const photoAssets =
-    options.photoAssets ??
-    (urls.length > 0 ? await loadPhotoAssets(urls, options.onPhotoProgress) : EMPTY_PHOTO_ASSETS);
+  const photoAssets = await resolveStaffPhotoAssets(urls, options);
+  throwIfExportAborted(signal);
+  const hasPhotos = urls.length > 0;
+  await reportExportStage(
+    onProgress,
+    'building',
+    hasPhotos
+      ? 'Writing summary, logs, photo evidence and coverage'
+      : 'Writing summary, logs and coverage',
+    hasPhotos ? 80 : 58,
+  );
+  throwIfExportAborted(signal);
   const workbook = buildInspectionLogsWorkbook({ ...options, photoAssets });
-  await downloadWorkbook(workbook, INSPECTION_LOGS_EXPORT_FILENAME);
+  await downloadWorkbook(workbook, INSPECTION_LOGS_EXPORT_FILENAME, { onProgress, signal });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1076,7 +1121,7 @@ export type InspectionReportExportOptions = {
   generatedAt?: Date;
   photoAssets?: ExcelPhotoAssetMap;
   onPhotoProgress?: (completed: number, total: number) => void;
-};
+} & ExportProgressOptions;
 
 const REPORT_PHOTO_COL = 20;
 
@@ -1331,12 +1376,25 @@ export function buildInspectionReportWorkbook(options: InspectionReportExportOpt
 }
 
 export async function exportInspectionReport(options: InspectionReportExportOptions): Promise<void> {
+  const { onProgress, signal } = options;
+  throwIfExportAborted(signal);
+  await reportExportStage(onProgress, 'preparing', exportRecordsDetail(options.rows.length));
+  throwIfExportAborted(signal);
   const urls = collectPhotoUrls(options.rows);
-  const photoAssets =
-    options.photoAssets ??
-    (urls.length > 0 ? await loadPhotoAssets(urls, options.onPhotoProgress) : EMPTY_PHOTO_ASSETS);
+  const photoAssets = await resolveStaffPhotoAssets(urls, options);
+  throwIfExportAborted(signal);
+  const hasPhotos = urls.length > 0;
+  await reportExportStage(
+    onProgress,
+    'building',
+    hasPhotos
+      ? 'Writing summary, report, photo evidence and coverage'
+      : 'Writing summary, report and coverage',
+    hasPhotos ? 80 : 58,
+  );
+  throwIfExportAborted(signal);
   const workbook = buildInspectionReportWorkbook({ ...options, photoAssets });
-  await downloadWorkbook(workbook, INSPECTION_REPORT_EXPORT_FILENAME);
+  await downloadWorkbook(workbook, INSPECTION_REPORT_EXPORT_FILENAME, { onProgress, signal });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1369,7 +1427,7 @@ export type ImprovementsExportOptions = {
   filters?: readonly ExportFilter[];
   totalRecords?: number;
   generatedAt?: Date;
-};
+} & ExportProgressOptions;
 
 const IMPROVEMENT_COLUMNS: readonly ExportColumn<ImprovementExportRow>[] = [
   { header: 'Equipment ID', width: 16, value: (row) => textOrNull(row.no_id), bold: true },
@@ -1565,8 +1623,14 @@ export function buildImprovementsWorkbook(options: ImprovementsExportOptions): E
 }
 
 export async function exportImprovementsRegister(options: ImprovementsExportOptions): Promise<void> {
+  const { onProgress, signal } = options;
+  throwIfExportAborted(signal);
+  await reportExportStage(onProgress, 'preparing', exportRecordsDetail(options.rows.length, 'CAPA case'));
+  throwIfExportAborted(signal);
+  await reportExportStage(onProgress, 'building', 'Writing CAPA register and summary');
+  throwIfExportAborted(signal);
   const workbook = buildImprovementsWorkbook(options);
-  await downloadWorkbook(workbook, IMPROVEMENTS_EXPORT_FILENAME);
+  await downloadWorkbook(workbook, IMPROVEMENTS_EXPORT_FILENAME, { onProgress, signal });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1591,7 +1655,7 @@ export type PicDirectoryExportOptions = {
   filters?: readonly ExportFilter[];
   totalRecords?: number;
   generatedAt?: Date;
-};
+} & ExportProgressOptions;
 
 const PIC_COLUMNS: readonly ExportColumn<PicDirectoryExportRow>[] = [
   { header: 'Name', width: 26, value: (row) => textOrNull(row.name), bold: true },
@@ -1755,6 +1819,12 @@ export function buildPicDirectoryWorkbook(options: PicDirectoryExportOptions): E
 }
 
 export async function exportPicDirectory(options: PicDirectoryExportOptions): Promise<void> {
+  const { onProgress, signal } = options;
+  throwIfExportAborted(signal);
+  await reportExportStage(onProgress, 'preparing', exportRecordsDetail(options.rows.length, 'PIC profile'));
+  throwIfExportAborted(signal);
+  await reportExportStage(onProgress, 'building', 'Writing PIC directory and summary');
+  throwIfExportAborted(signal);
   const workbook = buildPicDirectoryWorkbook(options);
-  await downloadWorkbook(workbook, PIC_DIRECTORY_EXPORT_FILENAME);
+  await downloadWorkbook(workbook, PIC_DIRECTORY_EXPORT_FILENAME, { onProgress, signal });
 }

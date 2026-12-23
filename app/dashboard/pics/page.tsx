@@ -13,6 +13,8 @@ import ProtectedImage from '@/app/components/ui/ProtectedImage';
 import { XIcon } from '@/app/components/ui/icons';
 import { ToolsMenu, type ToolsMenuSection } from '@/app/components/dashboard/ToolsMenu';
 import { FilterToggle } from '@/app/components/dashboard/Ledger';
+import { isExportAbortError } from '@/app/lib/exportProgress';
+import { ExportProgressOverlay, useExportProgress } from '@/app/components/ui/ExportProgress';
 
 interface Pic {
     id: string;
@@ -45,6 +47,8 @@ export default function PICDashboard() {
     const [alertModal, setAlertModal] = useState<AlertState | null>(null);
     const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
     const [exporting, setExporting] = useState(false);
+    const exportProgress = useExportProgress();
+    const liveExport = exportProgress.state;
 
     // Filter state
     const [filterEntity, setFilterEntity] = useState('');
@@ -347,6 +351,7 @@ export default function PICDashboard() {
     const handleExport = async () => {
         if (exporting || filteredPics.length === 0) return;
         setExporting(true);
+        const session = exportProgress.start('PIC & inspector directory');
         try {
             const { exportPicDirectory } = await import('@/app/lib/opsExcel');
             await exportPicDirectory({
@@ -365,8 +370,13 @@ export default function PICDashboard() {
                     { label: 'Facility', value: filterFacility.trim() || 'All Facilities' },
                 ],
                 totalRecords: pics.length,
+                onProgress: session.onProgress,
+                signal: session.signal,
             });
+            exportProgress.complete();
         } catch (err) {
+            if (isExportAbortError(err)) return;
+            exportProgress.fail();
             setAlertModal({
                 isOpen: true,
                 title: 'Export Error',
@@ -850,6 +860,11 @@ export default function PICDashboard() {
                 imageUrl={previewImage?.url || null}
                 title={previewImage?.title || 'Image Preview'}
                 onClose={() => setPreviewImage(null)}
+            />
+            <ExportProgressOverlay
+                state={liveExport}
+                onCancel={exportProgress.cancel}
+                onDismiss={exportProgress.dismiss}
             />
         </div>
     );

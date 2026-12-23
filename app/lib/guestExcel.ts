@@ -35,6 +35,13 @@ import {
   type PhotoPlacement,
   type PhotoResolver,
 } from './excelPhotos';
+import {
+  exportRecordsDetail,
+  reportExportPhotos,
+  reportExportStage,
+  throwIfExportAborted,
+  type ExportProgressOptions,
+} from './exportProgress';
 
 /**
  * ExcelJS workbooks for the public guest inspection report page.
@@ -105,7 +112,7 @@ export type GuestExcelExportOptions = {
   filename?: string;
   photoAssets?: GuestPhotoAssetMap;
   onPhotoProgress?: (completed: number, total: number) => void;
-};
+} & ExportProgressOptions;
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
@@ -1300,15 +1307,36 @@ export function guestExcelFilename(tab: GuestExportTab, selectedMonth: string, s
  * active tab has any), build the workbook, then trigger the download.
  */
 export async function exportGuestExcel(options: GuestExcelExportOptions): Promise<void> {
+  const { onProgress, signal } = options;
+  throwIfExportAborted(signal);
   const timestamp = options.generatedAt ?? new Date();
   const inspectionRows =
     options.tab === 'uninspected' ? [] : (options.rows as readonly GuestInspectionExportRow[]);
   const urls = collectGuestPhotoUrls(inspectionRows);
+  await reportExportStage(onProgress, 'preparing', exportRecordsDetail(options.rows.length));
+  throwIfExportAborted(signal);
   const photoAssets =
     options.photoAssets ??
-    (urls.length > 0 ? await loadGuestPhotoAssets(urls, options.onPhotoProgress) : EMPTY_PHOTO_ASSETS);
+    (urls.length > 0
+      ? await loadGuestPhotoAssets(
+          urls,
+          (completed, total) => {
+            options.onPhotoProgress?.(completed, total);
+            reportExportPhotos(onProgress, completed, total);
+          },
+          signal,
+        )
+      : EMPTY_PHOTO_ASSETS);
+  throwIfExportAborted(signal);
+  await reportExportStage(
+    onProgress,
+    'building',
+    urls.length > 0 ? 'Writing summary, report and embedded photos' : 'Writing summary and data sheets',
+    urls.length > 0 ? 80 : 58,
+  );
+  throwIfExportAborted(signal);
 
   const workbook = buildGuestExcelWorkbook({ ...options, generatedAt: timestamp, photoAssets });
   const filename = textOrNull(options.filename) ?? guestExcelFilename(options.tab, '', '');
-  await downloadWorkbook(workbook, filename);
+  await downloadWorkbook(workbook, filename, { onProgress, signal });
 }

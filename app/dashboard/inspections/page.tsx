@@ -35,6 +35,8 @@ import {
   ScoreCell,
 } from '@/app/components/dashboard/Ledger';
 import { printEquipmentChecklists, printEquipmentTags } from '@/app/lib/equipmentPrint';
+import { isExportAbortError } from '@/app/lib/exportProgress';
+import { ExportProgressOverlay, useExportProgress } from '@/app/components/ui/ExportProgress';
 
 interface PicPerson {
   id?: string;
@@ -196,6 +198,8 @@ export default function InspectionsPage() {
   const [confirmModal, setConfirmModal] = useState<ConfirmState | null>(null);
   const [alertModal, setAlertModal] = useState<AlertState | null>(null);
   const [exporting, setExporting] = useState(false);
+  const exportProgress = useExportProgress();
+  const liveExport = exportProgress.state;
   const [printing, setPrinting] = useState(false);
 
   const handleDelete = async (id: string, noId: string) => {
@@ -457,6 +461,7 @@ export default function InspectionsPage() {
     if (exporting) return;
     if (filteredInspections.length === 0 && uninspectedRows.length === 0) return;
     setExporting(true);
+    const session = exportProgress.start('Inspection logs');
     try {
       const { exportInspectionLogs } = await import('@/app/lib/opsExcel');
       await exportInspectionLogs({
@@ -465,8 +470,13 @@ export default function InspectionsPage() {
         filters: filterLabels,
         totalRecords: inspections.length,
         totalMasterlist: filteredMasterlist.length,
+        onProgress: session.onProgress,
+        signal: session.signal,
       });
+      exportProgress.complete();
     } catch (err) {
+      if (isExportAbortError(err)) return;
+      exportProgress.fail();
       setAlertModal({
         isOpen: true,
         title: 'Export Error',
@@ -1097,6 +1107,11 @@ export default function InspectionsPage() {
 
       <ConfirmModal state={confirmModal} onClose={() => setConfirmModal(null)} />
       <AlertModal state={alertModal} onClose={() => setAlertModal(null)} />
+      <ExportProgressOverlay
+        state={liveExport}
+        onCancel={exportProgress.cancel}
+        onDismiss={exportProgress.dismiss}
+      />
     </>
   );
 }

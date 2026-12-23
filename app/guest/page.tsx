@@ -13,6 +13,8 @@ import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LinkIcon, S
 import type { ImprovementRecord } from '@/app/components/inspection/ImprovementModal';
 import { isRefillSkipped } from '@/app/lib/inspectionRefill';
 import type { GuestEquipmentExportRow, GuestExportFilter, GuestInspectionExportRow } from '@/app/lib/guestExcel';
+import { isExportAbortError } from '@/app/lib/exportProgress';
+import { ExportProgressOverlay, useExportProgress } from '@/app/components/ui/ExportProgress';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -995,7 +997,8 @@ function GuestReportsInner() {
   const [reloadTrigger, setReloadTrigger] = useState(0);
   const [copied, setCopied] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportProgress, setExportProgress] = useState<{ done: number; total: number } | null>(null);
+  const exportProgress = useExportProgress();
+  const liveExport = exportProgress.state;
   const [exportError, setExportError] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -1349,8 +1352,16 @@ function GuestReportsInner() {
   const exportActiveExcel = async () => {
     if (exporting || loading || !hasPeriodFilter || exportRowCount === 0) return;
     setExporting(true);
-    setExportProgress(null);
     setExportError(null);
+    const tabTitle =
+      activeTab === 'report'
+        ? 'Inspection report'
+        : activeTab === 'unsafe'
+          ? 'Needs attention'
+          : activeTab === 'safe'
+            ? 'Safe conditions'
+            : 'Uninspected equipment';
+    const session = exportProgress.start(`Guest export · ${tabTitle}`);
 
     try {
       // Dynamically imported so ExcelJS stays out of the initial page bundle.
@@ -1368,7 +1379,8 @@ function GuestReportsInner() {
         periodLabel: periodText,
         generatedAt: new Date(),
         filename: guestExcelFilename(activeTab, selectedMonth, selectedWeek),
-        onPhotoProgress: (done: number, total: number) => setExportProgress({ done, total }),
+        onProgress: session.onProgress,
+        signal: session.signal,
       };
 
       if (activeTab === 'uninspected') {
@@ -1420,12 +1432,14 @@ function GuestReportsInner() {
           rows,
         });
       }
+      exportProgress.complete();
     } catch (err) {
+      if (isExportAbortError(err)) return;
       console.error('Guest Excel export failed', err);
+      exportProgress.fail();
       setExportError('Excel export failed. Please try again.');
     } finally {
       setExporting(false);
-      setExportProgress(null);
     }
   };
 
@@ -1828,8 +1842,8 @@ function GuestReportsInner() {
                     !hasPeriodFilter
                       ? 'Pick a period to export records'
                       : exporting
-                        ? exportProgress && exportProgress.total > 0
-                          ? `Embedding inspection photos ${exportProgress.done}/${exportProgress.total}…`
+                        ? liveExport
+                          ? `${liveExport.label} — ${liveExport.detail}`
                           : 'Preparing Excel workbook…'
                         : `Export ${exportRowCount} ${activeTab} row${exportRowCount === 1 ? '' : 's'} as Excel`
                   }
@@ -1843,7 +1857,7 @@ function GuestReportsInner() {
                   )}
                   <span className="hidden sm:inline">
                     {exporting
-                      ? (exportProgress && exportProgress.total > 0 ? `Photos ${exportProgress.done}/${exportProgress.total}` : 'Preparing…')
+                      ? (liveExport ? `${liveExport.percent}%` : 'Preparing…')
                       : 'Export Excel'}
                   </span>
                 </button>
@@ -2267,6 +2281,12 @@ function GuestReportsInner() {
           onClose={() => setShowQrScanner(false)}
         />
       )}
+
+      <ExportProgressOverlay
+        state={liveExport}
+        onCancel={exportProgress.cancel}
+        onDismiss={exportProgress.dismiss}
+      />
     </div>
   );
 }

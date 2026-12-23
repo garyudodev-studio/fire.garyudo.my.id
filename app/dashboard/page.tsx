@@ -15,6 +15,8 @@ import { FilterToggle } from '@/app/components/dashboard/Ledger';
 import { ConfirmModal, AlertModal, ConfirmState, AlertState } from '@/app/components/ui/CustomModal';
 import ImageModal from '@/app/components/ui/ImageModal';
 import ProtectedImage from '@/app/components/ui/ProtectedImage';
+import { isExportAbortError } from '@/app/lib/exportProgress';
+import { ExportProgressOverlay, useExportProgress } from '@/app/components/ui/ExportProgress';
 
 /* ---------- Icons (line style, inherit color) ---------- */
 type IconProps = { size?: number; className?: string };
@@ -200,6 +202,9 @@ export default function AdminDashboard() {
     const [formData, setFormData] = useState(initialFormData);
     const [isSaving, setIsSaving] = useState(false);
     const [isImporting, setIsImporting] = useState(false);
+    const [exporting, setExporting] = useState(false);
+    const exportProgress = useExportProgress();
+    const liveExport = exportProgress.state;
     const [userRole, setUserRole] = useState<string>('inspector');
 
     // Photo upload state
@@ -601,6 +606,9 @@ export default function AdminDashboard() {
     // frozen header, autofilter) in the browser. Imported on demand to keep the
     // ExcelJS bundle out of the initial dashboard payload.
     const downloadTemplate = async () => {
+        if (exporting) return;
+        setExporting(true);
+        const session = exportProgress.start('Equipment import template');
         try {
             const { exportEquipmentTemplate } = await import('@/app/lib/equipmentExcel');
             await exportEquipmentTemplate({
@@ -609,18 +617,28 @@ export default function AdminDashboard() {
                 facilities: uniqueValues(equipment.map(e => e.facility)),
                 areas: uniqueValues(equipment.map(e => e.area)),
                 extinguisherTypes: uniqueValues(equipment.map(e => e.extinguisher_type)),
+                onProgress: session.onProgress,
+                signal: session.signal,
             });
+            exportProgress.complete();
         } catch (err) {
+            if (isExportAbortError(err)) return;
+            exportProgress.fail();
             setAlertModal({
                 isOpen: true,
                 title: 'Template Error',
                 message: err instanceof Error ? err.message : 'Failed to generate the Excel template.',
                 type: 'error',
             });
+        } finally {
+            setExporting(false);
         }
     };
 
     const handleExport = async () => {
+        if (exporting) return;
+        setExporting(true);
+        const session = exportProgress.start('Equipment masterlist');
         try {
             const { exportEquipmentList } = await import('@/app/lib/equipmentExcel');
             const filters: Array<{ label: string; value: string }> = [];
@@ -650,14 +668,21 @@ export default function AdminDashboard() {
                 })),
                 filters,
                 totalRecords: equipment.length,
+                onProgress: session.onProgress,
+                signal: session.signal,
             });
+            exportProgress.complete();
         } catch (err) {
+            if (isExportAbortError(err)) return;
+            exportProgress.fail();
             setAlertModal({
                 isOpen: true,
                 title: 'Export Error',
                 message: err instanceof Error ? err.message : 'Failed to generate the Excel export.',
                 type: 'error',
             });
+        } finally {
+            setExporting(false);
         }
     };
 
@@ -905,14 +930,16 @@ export default function AdminDashboard() {
             items: [
                 {
                     icon: 'export',
-                    label: `Export Excel${hasActiveFilters ? ' (filtered)' : ''}`,
+                    label: exporting ? 'Exporting…' : `Export Excel${hasActiveFilters ? ' (filtered)' : ''}`,
                     hint: 'Export the current view to an Excel workbook',
+                    disabled: exporting,
                     onClick: () => { void handleExport(); },
                 },
                 {
                     icon: 'template',
                     label: 'Download template',
                     hint: 'Download the Excel import template',
+                    disabled: exporting,
                     onClick: () => { void downloadTemplate(); },
                 },
                 {
@@ -1822,6 +1849,11 @@ export default function AdminDashboard() {
                 imageUrl={previewImage?.url || null}
                 title={previewImage?.title || 'Image Preview'}
                 onClose={() => setPreviewImage(null)}
+            />
+            <ExportProgressOverlay
+                state={liveExport}
+                onCancel={exportProgress.cancel}
+                onDismiss={exportProgress.dismiss}
             />
         </div>
     );

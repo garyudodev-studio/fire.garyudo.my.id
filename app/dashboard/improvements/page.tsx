@@ -13,6 +13,8 @@ import { fetchAllRows } from '@/app/lib/pagedFetch';
 import { ToolsMenu, type ToolsMenuSection } from '@/app/components/dashboard/ToolsMenu';
 import { FilterSelect, FilterToggle, MetricCell } from '@/app/components/dashboard/Ledger';
 import { SearchIcon, XIcon } from '@/app/components/ui/icons';
+import { isExportAbortError } from '@/app/lib/exportProgress';
+import { ExportProgressOverlay, useExportProgress } from '@/app/components/ui/ExportProgress';
 
 function getTypeBadgeColor(type: string): string {
   switch (type) {
@@ -63,6 +65,8 @@ export default function ImprovementsPage() {
   const [previewImage, setPreviewImage] = useState<{ url: string; title: string } | null>(null);
   const [alertModal, setAlertModal] = useState<AlertState | null>(null);
   const [exporting, setExporting] = useState(false);
+  const exportProgress = useExportProgress();
+  const liveExport = exportProgress.state;
   const [printing, setPrinting] = useState(false);
 
   useEffect(() => {
@@ -246,14 +250,20 @@ export default function ImprovementsPage() {
   const handleExport = async () => {
     if (exporting || filteredRecords.length === 0) return;
     setExporting(true);
+    const session = exportProgress.start('CAPA register');
     try {
       const { exportImprovementsRegister } = await import('@/app/lib/opsExcel');
       await exportImprovementsRegister({
         rows: exportRows,
         filters: capaFilters,
         totalRecords: records.length,
+        onProgress: session.onProgress,
+        signal: session.signal,
       });
+      exportProgress.complete();
     } catch (err) {
+      if (isExportAbortError(err)) return;
+      exportProgress.fail();
       setAlertModal({
         isOpen: true,
         title: 'Export Error',
@@ -712,6 +722,11 @@ export default function ImprovementsPage() {
 
       {/* Alert Modal */}
       <AlertModal state={alertModal} onClose={() => setAlertModal(null)} />
+      <ExportProgressOverlay
+        state={liveExport}
+        onCancel={exportProgress.cancel}
+        onDismiss={exportProgress.dismiss}
+      />
       </div>
     </div>
   );

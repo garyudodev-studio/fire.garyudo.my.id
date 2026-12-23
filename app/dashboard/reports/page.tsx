@@ -33,6 +33,8 @@ import {
   ScoreCell,
 } from '@/app/components/dashboard/Ledger';
 import { printEquipmentTags } from '@/app/lib/equipmentPrint';
+import { isExportAbortError } from '@/app/lib/exportProgress';
+import { ExportProgressOverlay, useExportProgress } from '@/app/components/ui/ExportProgress';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -283,6 +285,8 @@ export default function ReportsPage() {
   const [printing, setPrinting] = useState(false);
   const [printingReport, setPrintingReport] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const exportProgress = useExportProgress();
+  const liveExport = exportProgress.state;
   const [alertModal, setAlertModal] = useState<AlertState | null>(null);
 
   // Filters
@@ -675,6 +679,7 @@ export default function ReportsPage() {
     if (exporting) return;
     if (filteredInspections.length === 0 && uninspectedRows.length === 0) return;
     setExporting(true);
+    const session = exportProgress.start('Inspection report');
     try {
       const { exportInspectionReport } = await import('@/app/lib/opsExcel');
       await exportInspectionReport({
@@ -685,8 +690,13 @@ export default function ReportsPage() {
         facilityLabel,
         periodLabel: periodText,
         filters: reportFilters,
+        onProgress: session.onProgress,
+        signal: session.signal,
       });
+      exportProgress.complete();
     } catch (err) {
+      if (isExportAbortError(err)) return;
+      exportProgress.fail();
       setAlertModal({
         isOpen: true,
         title: 'Export Error',
@@ -1614,6 +1624,11 @@ export default function ReportsPage() {
       )}
 
       <AlertModal state={alertModal} onClose={() => setAlertModal(null)} />
+      <ExportProgressOverlay
+        state={liveExport}
+        onCancel={exportProgress.cancel}
+        onDismiss={exportProgress.dismiss}
+      />
     </>
   );
 }

@@ -1,4 +1,5 @@
 import * as ExcelJS from 'exceljs';
+import { createExportAbortError } from './exportProgress';
 
 /**
  * Shared photo pipeline for ExcelJS workbooks.
@@ -116,8 +117,11 @@ async function decodePhotoBlob(blob: Blob): Promise<DecodedPhoto> {
   }
 }
 
-async function convertPhotoToJpegDataUrl(url: string): Promise<Required<Pick<ExcelPhotoAsset, 'dataUrl' | 'width' | 'height'>>> {
-  const response = await fetch(url, { mode: 'cors', credentials: 'omit' });
+async function convertPhotoToJpegDataUrl(
+  url: string,
+  signal?: AbortSignal,
+): Promise<Required<Pick<ExcelPhotoAsset, 'dataUrl' | 'width' | 'height'>>> {
+  const response = await fetch(url, { mode: 'cors', credentials: 'omit', signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const blob = await response.blob();
   if (!blob.size) throw new Error('Empty photo response');
@@ -158,7 +162,9 @@ async function convertPhotoToJpegDataUrl(url: string): Promise<Required<Pick<Exc
 export async function loadPhotoAssets(
   urls: readonly string[],
   onProgress?: (completed: number, total: number) => void,
+  signal?: AbortSignal,
 ): Promise<Map<string, ExcelPhotoAsset>> {
+  if (signal?.aborted) throw createExportAbortError();
   const unique = Array.from(new Set(urls.map((url) => String(url ?? '').trim()).filter(Boolean)));
   const assets = new Map<string, ExcelPhotoAsset>();
   if (unique.length === 0) {
@@ -172,24 +178,30 @@ export async function loadPhotoAssets(
 
   const worker = async () => {
     for (;;) {
+      if (signal?.aborted) return;
       const index = cursor;
       cursor += 1;
       if (index >= unique.length) return;
       const url = unique[index];
       try {
-        const converted = await convertPhotoToJpegDataUrl(url);
+        const converted = await convertPhotoToJpegDataUrl(url, signal);
+        if (signal?.aborted) return;
         assets.set(url, converted);
       } catch (error) {
+        if (signal?.aborted) return;
         assets.set(url, { error: error instanceof Error ? error.message : 'Unable to load photo' });
       } finally {
-        completed += 1;
-        onProgress?.(completed, unique.length);
+        if (!signal?.aborted) {
+          completed += 1;
+          onProgress?.(completed, unique.length);
+        }
       }
     }
   };
 
   const workerCount = Math.min(PHOTO_FETCH_CONCURRENCY, unique.length);
   await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  if (signal?.aborted) throw createExportAbortError();
   return assets;
 }
 
